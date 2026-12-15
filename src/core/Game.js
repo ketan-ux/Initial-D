@@ -53,6 +53,10 @@ const VR_LEVELS = [
 	{ far: 100, fog: 0.016, lod: 70, near: 0.35, farTrees: 0, mirrorRate: 0, mirrorFar: 35, petals: 0 }
 ];
 
+// The LOD level a mesh belongs to: the mesh itself, or (photoreal terrain)
+// the group of ground + tree batches that forms the level.
+const warmLevel = ( o ) => o.parent?.isLOD ? o : o.parent?.parent?.isLOD ? o.parent : null;
+
 export class Game {
 
 	constructor( root ) {
@@ -781,6 +785,7 @@ export class Game {
 
 		for ( const c of this.race?.cars ?? [] ) {
 
+			c.spotsOff = on;
 			for ( const s of c.spots ?? [] ) {
 
 				s.visible = ! on;
@@ -805,7 +810,7 @@ export class Game {
 		this.scene.traverse( ( o ) => {
 
 			if ( ! o.isMesh || ! o.geometry ) return;
-			if ( ! o.visible && ! o.parent?.isLOD ) return;
+			if ( ! o.visible && ! warmLevel( o ) ) return;
 			list.push( o );
 
 		} );
@@ -820,7 +825,8 @@ export class Game {
 		for ( const o of w.active ) {
 
 			o.frustumCulled = o.userData.warmFC;
-			if ( o.parent?.isLOD ) o.parent.autoUpdate = true; // LOD.update restores level visibility
+			const lv = warmLevel( o );
+			if ( lv ) lv.parent.autoUpdate = true; // LOD.update restores level visibility
 
 		}
 
@@ -838,10 +844,11 @@ export class Game {
 			const o = w.list[ w.i ++ ];
 			o.userData.warmFC = o.frustumCulled;
 			o.frustumCulled = false;
-			if ( o.parent?.isLOD ) {
+			const lv = warmLevel( o );
+			if ( lv ) {
 
-				o.parent.autoUpdate = false;
-				o.visible = true;
+				lv.parent.autoUpdate = false;
+				lv.visible = true;
 
 			}
 
@@ -1524,7 +1531,7 @@ export class Game {
 		this.ambience.update( dt );
 
 		// --- render ---
-		if ( this.cockpit.group.visible && ! this.paused ) this.cockpit.renderMirrors( this.rs.renderer, this.scene );
+		if ( this.cockpit.group.visible && ! this.paused ) this.rs.withFrozenShadows( () => this.cockpit.renderMirrors( this.rs.renderer, this.scene ) );
 		this._warmStep();
 		this.rs.render( this.scene, this.camera, this.cameraMode === 'chase' ? tel.drift : tel.drift * 0.5 );
 

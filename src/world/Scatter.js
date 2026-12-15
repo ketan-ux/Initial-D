@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mulberry32 } from '../core/math.js';
 import { rockMaterial, foliageMaterial, grassAtlas, petalSprite } from '../render/photoreal.js';
+import { attributeInstancing, instancedGeometry } from '../render/instancing.js';
 
 // Photoreal verge detail along the pass: rocks and gravel spilled at the
 // foot of the cuttings and over the shoulder, grass tufts on open ground,
@@ -80,16 +81,15 @@ export function buildScatter( track, field, sides ) {
 	group.name = 'scatter';
 	const rng = mulberry32( 4242 );
 	const rocks = [ rockGeometry( 1 ), rockGeometry( 2 ), rockGeometry( 3 ) ];
-	const rockMat = rockMaterial();
+	const rockMat = attributeInstancing( rockMaterial() );
 	const tuft = tuftGeometry();
-	const grassMat = foliageMaterial( grassAtlas(), { translucency: 0.35, roughness: 0.9 } );
+	const grassMat = attributeInstancing( foliageMaterial( grassAtlas(), { translucency: 0.35, roughness: 0.9 } ) );
 	const litter = petalLitterGeometry();
-	const litterMat = foliageMaterial( petalSprite(), { translucency: 0.5, roughness: 0.6 } );
+	const litterMat = attributeInstancing( foliageMaterial( petalSprite(), { translucency: 0.5, roughness: 0.6 } ) );
 	const W = track.wallOffset;
 	const SEG = 100; // samples per stretch (~200 m)
 	const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
 	const e = new THREE.Euler();
-	const c = new THREE.Color();
 	for ( let i0 = 0; i0 < track.count; i0 += SEG ) {
 
 		const rockM = [], tuftM = [], litM = [];
@@ -159,15 +159,7 @@ export function buildScatter( track, field, sides ) {
 		const inst = ( geo, mat, list, shadow ) => {
 
 			if ( ! list.length ) return;
-			const im = new THREE.InstancedMesh( geo, mat, list.length );
-			list.forEach( ( [ mm, tone ], k ) => {
-
-				im.setMatrixAt( k, mm );
-				im.setColorAt( k, c.setRGB( tone, tone, tone ) );
-
-			} );
-			im.instanceMatrix.needsUpdate = true;
-			im.computeBoundingSphere();
+			const im = new THREE.Mesh( instancedGeometry( geo, list.map( ( l ) => l[ 0 ] ), list.map( ( l ) => new THREE.Color( l[ 1 ], l[ 1 ], l[ 1 ] ) ) ), mat );
 			im.castShadow = shadow;
 			im.receiveShadow = true;
 			group.add( im );

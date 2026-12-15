@@ -7,6 +7,22 @@ import { clamp } from './math.js';
 import { STYLE } from '../render/style.js';
 import { buildPhotoPipeline, bakeEnvironment } from '../render/photoreal.js';
 
+// three's CSMShadowNode builds a fresh cascade-split buffer node on every
+// material build, and the buffer's GLSL name carries the node id. Every
+// shadow-receiving object therefore got a byte-different fragment shader and
+// its own program compile (~400 on a photoreal course), each a hitch the
+// first time it came into view. Build the shadow graph once and share it.
+class SharedCSMShadowNode extends CSMShadowNode {
+
+	setup( builder ) {
+
+		if ( this.camera === null ) this._init( builder );
+		return this._shared ??= ( this.fade === true ? this._setupFade() : this._setupStandard() );
+
+	}
+
+}
+
 /**
  * Rendering backbone.
  *
@@ -61,6 +77,15 @@ export class RenderSystem {
 			stencil: false
 		} );
 		await renderer.init();
+		// Instanced meshes: always feed instance matrices as an instanced vertex
+		// attribute. Below the uniform-block limit (64 KB, ~1000 matrices)
+		// three binds them as a uniform array sized to the exact instance
+		// count, so every tree/rock batch of a different size compiled its own
+		// shader: ~900 programs on a photoreal course, each a stall (seconds on
+		// Windows/ANGLE) the first time its chunk came into view. Nothing else
+		// here reads this limit (no skinned meshes, no range nodes).
+		const caps = renderer.backend.capabilities;
+		if ( caps?.getUniformBufferLimit ) caps.getUniformBufferLimit = () => 0;
 		renderer.outputColorSpace = STYLE.photoreal ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
 		renderer.toneMapping = STYLE.photoreal ? THREE.AgXToneMapping : THREE.NoToneMapping;
 		renderer.toneMappingExposure = 0.72;
@@ -91,7 +116,9 @@ export class RenderSystem {
 
 		const q = this.quality;
 		const dpr = Math.min( window.devicePixelRatio || 1, q.pixelRatioCap );
-		const pr = clamp( dpr * this.userScale * this.dynamicScale, q.minPixelRatio * 0.5, 3 );
+		// photoreal applies the dynamic scale to the scene pass instead
+		const dyn = STYLE.photoreal ? 1 : this.dynamicScale;
+		const pr = clamp( dpr * this.userScale * dyn, q.minPixelRatio * 0.5, 3 );
 		this.renderer.setPixelRatio( pr );
 		this.pixelRatio = pr;
 
@@ -124,7 +151,7 @@ export class RenderSystem {
 			moon.shadow.camera.far = 900;
 			moon.shadow.bias = - 0.0004;
 			moon.shadow.normalBias = 0.02;
-			const csm = new CSMShadowNode( moon, { cascades: STYLE.photoreal ? 4 : 3, maxFar: STYLE.photoreal ? 320 : 220, mode: 'practical', lightMargin: 120 } );
+			const csm = new SharedCSMShadowNode( moon, { cascades: 3, maxFar: STYLE.photoreal ? 260 : 220, mode: 'practical', lightMargin: 120 } );
 			csm.fade = true;
 			moon.shadow.shadowNode = csm;
 			this.csm = csm;
@@ -148,6 +175,7 @@ export class RenderSystem {
 			this.pipeline = buildPhotoPipeline( this.renderer, this.scene, this.camera, { uBloom: this.uBloom } );
 			const b = this.pipeline.userData?.bloom;
 			if ( b?.threshold && this._bloomThreshold ) b.threshold.value = this._bloomThreshold;
+			this.pipeline.userData.scenePass?.setResolutionScale( this.dynamicScale );
 			return;
 
 		}
@@ -192,6 +220,30 @@ export class RenderSystem {
 		this.camera = camera;
 		this.resize();
 		if ( this.pipeline ) this.buildPipeline();
+
+	}
+
+	// Extra views (the mirrors) reuse the shadow maps the main camera already
+	// rendered: three re-renders every shadow map (all three sun cascades)
+	// for each render() with a different camera, which doubled the shadow
+	// cost on every mirror frame.
+	withFrozenShadows( fn ) {
+
+		const list = this._frozen ??= [];
+		list.length = 0;
+		this.scene?.traverse( ( o ) => { if ( o.isLight && o.castShadow && o.shadow ) list.push( o.shadow ); } );
+		for ( const l of this.csm?.lights ?? [] ) list.push( l.shadow );
+		const was = list.map( ( sh ) => sh.autoUpdate );
+		for ( const sh of list ) sh.autoUpdate = false;
+		try {
+
+			fn();
+
+		} finally {
+
+			list.forEach( ( sh, i ) => { sh.autoUpdate = was[ i ]; } );
+
+		}
 
 	}
 
@@ -251,8 +303,20 @@ export class RenderSystem {
 
 			this._lastAdjust = now;
 			ft.length = 0;
-			this.applyPixelRatio();
-			this.resize();
+			const sp = this.pipeline?.userData?.scenePass;
+			if ( sp ) {
+
+				// photoreal: scale only the scene pass (post upsamples it). Resizing
+				// the canvas clears it, and on a slow frame that black frame was
+				// visible as a flicker every time the resolution adapted.
+				sp.setResolutionScale( this.dynamicScale );
+
+			} else {
+
+				this.applyPixelRatio();
+				this.resize();
+
+			}
 
 		}
 

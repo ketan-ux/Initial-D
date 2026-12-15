@@ -966,7 +966,9 @@ export function bakeEnvironment( renderer, sky ) {
 // applied by the pipeline's output transform.
 export function buildPhotoPipeline( renderer, scene, camera, { uBloom } ) {
 
-	const scenePass = pass( scene, camera );
+	// no MSAA on the G-buffer pass: TRAA anti-aliases (4x MSAA on four
+	// attachments cost more than the whole rest of the post stack)
+	const scenePass = pass( scene, camera, { samples: 0 } );
 	scenePass.setMRT( mrt( {
 		output,
 		normal: packNormalToRGB( normalView ),
@@ -1026,7 +1028,7 @@ export function buildPhotoPipeline( renderer, scene, camera, { uBloom } ) {
 
 	const aa = dbg.has( 'notaa' ) ? out : traa( out, depth, vel, camera );
 	const pipe = new THREE.RenderPipeline( renderer, aa );
-	pipe.userData = { bloom: pipeOut.bloom };
+	pipe.userData = { bloom: pipeOut.bloom, scenePass };
 	pipe.outputColorTransform = true;
 	return pipe;
 

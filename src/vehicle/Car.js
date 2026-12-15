@@ -43,7 +43,8 @@ export class Car {
 				if ( shadow && i === 0 ) {
 
 					spot.castShadow = true;
-					spot.shadow.mapSize.set( this.quality.shadowMapSize || 512, this.quality.shadowMapSize || 512 );
+					const sm = Math.min( this.quality.shadowMapSize || 512, 1024 ); // a 60 m throw needs no more
+					spot.shadow.mapSize.set( sm, sm );
 					spot.shadow.camera.near = 0.5;
 					spot.shadow.camera.far = 60;
 					spot.shadow.bias = - 0.0008;
@@ -121,7 +122,13 @@ export class Car {
 		} );
 
 		const head = m.uniforms.head.value;
-		for ( const s of this.spots ) s.intensity = head * 30;
+		// a switched-off lamp still renders its shadow map every frame: hide it
+		for ( const s of this.spots ) {
+
+			s.intensity = head * 30;
+			s.visible = head > 0.01 && ! this.spotsOff; // (VR lite turns them off)
+
+		}
 		if ( this.pool ) this.pool.material.opacity = head * 0.55;
 
 	}

@@ -2,8 +2,12 @@ import * as THREE from 'three/webgpu';
 import { GeoBuilder } from '../render/GeoBuilder.js';
 import { mulberry32, smoothstep, clamp, lerp } from '../core/math.js';
 import { STYLE } from '../render/style.js';
-import { makePhotoTreeTemplates, addPhotoTree } from './PhotoTrees.js';
+import { makePhotoTreeTemplates, makeImpostor } from './PhotoTrees.js';
 import { barkMaterial, foliageMaterial, blossomAtlas, needleAtlas } from '../render/photoreal.js';
+import { attributeInstancing, instancedGeometry } from '../render/instancing.js';
+
+// LOD switch distances from each chunk's centre (chunks are 320 m)
+const LOD_LO = 300, LOD_FAR = 700;
 
 // Chunked mountain terrain with merged foliage. Each chunk is a THREE.LOD
 // with two levels; terrain + trees share one vertex-coloured toon material,
@@ -52,9 +56,23 @@ export class Terrain {
 
 			// real trees: bark tubes + alpha-tested blossom / needle cards
 			this.photoTrees = makePhotoTreeTemplates();
-			this.barkMat = barkMaterial();
-			this.blossomMat = foliageMaterial( blossomAtlas() );
-			this.needleMat = foliageMaterial( needleAtlas(), { translucency: 0.25, roughness: 0.85 } );
+			this.barkMat = attributeInstancing( barkMaterial() );
+			this.blossomMat = attributeInstancing( foliageMaterial( blossomAtlas() ) );
+			this.needleMat = attributeInstancing( foliageMaterial( needleAtlas(), { translucency: 0.25, roughness: 0.85 } ) );
+			// far chunks: each species as a painted, crossed-plane impostor
+			this.farTrees = {};
+			for ( const [ kind, atlas, opts ] of [ [ 'sakura', blossomAtlas(), {} ], [ 'cedar', needleAtlas(), { translucency: 0.25, roughness: 0.85 } ] ] ) {
+
+				const imp = makeImpostor( this.photoTrees[ kind ][ 0 ][ 0 ], atlas.image );
+				const tex = new THREE.CanvasTexture( imp.canvas );
+				tex.colorSpace = THREE.SRGBColorSpace;
+				tex.anisotropy = 4;
+				const mat = foliageMaterial( tex, opts );
+				mat.side = THREE.FrontSide; // the impostor has explicit back faces
+				this.farTrees[ kind ] = { tpl: { cards: imp.cards }, mat: attributeInstancing( mat ) };
+
+			}
+
 
 		}
 
@@ -101,6 +119,16 @@ export class Terrain {
 
 		for ( const c of this.group.children ) if ( c.isLOD ) for ( const l of c.levels ) {
 
+			// photoreal chunks: instanced trees thin by instance count
+			for ( const im of l.object.children ?? [] ) {
+
+				const ti = im.userData.treeInst;
+				if ( ! ti ) continue;
+				const far = ti.total - ti.near;
+				im.geometry.instanceCount = farFrac > 0 ? ti.near + Math.round( far * farFrac ) : Math.round( ti.near * nearFrac );
+
+			}
+
 			const t = l.object.userData.trees;
 			if ( ! t ) continue;
 			const far = t.ends.length - t.near;
@@ -114,7 +142,13 @@ export class Terrain {
 
 	setLodDistance( d, backdrop = true ) {
 
-		for ( const c of this.group.children ) if ( c.isLOD ) c.levels[ 1 ].distance = d;
+		for ( const c of this.group.children ) if ( c.isLOD ) {
+
+			c.levels[ 1 ].distance = d;
+			if ( c.levels[ 2 ] ) c.levels[ 2 ].distance = d * LOD_FAR / LOD_LO;
+
+		}
+
 		if ( this.backdrop ) this.backdrop.visible = backdrop;
 
 	}
@@ -175,13 +209,23 @@ export class Terrain {
 		const hi = this._chunkMesh( H, D, N, 1, x0, z0, step, trees, 0 );
 		const lo = this._chunkMesh( H, D, N, 4, x0, z0, step, trees, 1 );
 		lod.addLevel( hi, 0 );
-		lod.addLevel( lo, 300 );
+		lod.addLevel( lo, LOD_LO );
+		const levels = [ hi, lo ];
+		// photoreal: a third, impostor-forest level for the distance
+		if ( this.farTrees ) {
+
+			const far = this._chunkMesh( H, D, N, 4, x0, z0, step, trees, 2 );
+			lod.addLevel( far, LOD_FAR );
+			levels.push( far );
+
+		}
+
 		// LOD distance is measured from the object's origin, so centre each
 		// chunk's LOD on the chunk and offset the (world-space) meshes back.
 		let hs = 0;
 		for ( let k = 0; k < H.length; k ++ ) hs += H[ k ];
 		lod.position.set( x0 + size / 2, hs / H.length, z0 + size / 2 );
-		for ( const m of [ hi, lo ] ) {
+		for ( const m of levels ) {
 
 			m.position.copy( lod.position ).negate();
 			m.updateMatrix();
@@ -317,11 +361,10 @@ export class Terrain {
 			( trees[ c ].near - trees[ a ].near ) || ( hash( a ) - hash( c ) ) );
 		const treeEnds = [], treeNear = [], ground = b.idx.length;
 		const photo = this.photoTrees;
-		const PB = photo && {
-			blossom: { bark: new GeoBuilder( { color: true, sway: true } ), cards: new GeoBuilder( { color: true, sway: true } ) },
-			cedar: { cards: new GeoBuilder( { color: true, sway: true } ) }
-		};
-		if ( PB ) PB.cedar.bark = PB.blossom.bark; // one bark mesh for both species
+		// photoreal trees are GPU instances of a few shared templates (per
+		// chunk, per LOD): merging every tree's vertices into the chunk cost
+		// ~65 MB per chunk and >2 GB for a course
+		const inst = photo && new Map();
 		const tint = new THREE.Color();
 		for ( const k of order ) {
 
@@ -330,6 +373,8 @@ export class Terrain {
 			// stays: a thinned slope reads as scattered poles)
 			if ( lodLevel === 1 && ! photo && t.type === 'cedar' && ( k % 3 ) ) continue;
 			if ( lodLevel === 1 && ! photo && t.type === 'sakura' && ( k % 2 ) ) continue;
+			// impostor level: sakura only along the road (the blossom belts)
+			if ( lodLevel === 2 && t.type === 'sakura' && ! t.near && ( k % 2 ) ) continue;
 			q.setFromAxisAngle( up, t.rot );
 			p.set( t.x, t.y, t.z );
 			s.setScalar( t.s * ( lodLevel === 1 && ! photo ? 1.15 : 1 ) );
@@ -337,10 +382,15 @@ export class Terrain {
 			if ( photo ) {
 
 				const kind = t.type === 'sakura' ? 'sakura' : 'cedar';
-				const set = photo[ kind ][ lodLevel ];
-				tint.copy( PAL.sakura[ t.c ] );
-				if ( kind === 'cedar' ) tint.copy( PAL.cedar[ t.c % 3 ] );
-				addPhotoTree( kind === 'sakura' ? PB.blossom : PB.cedar, set[ k % set.length ], m, tint );
+				const set = lodLevel === 2 ? [ this.farTrees[ kind ].tpl ] : photo[ kind ][ lodLevel ];
+				// far chunks: one variant per species (2 templates = 4 draws)
+				const vi = lodLevel >= 1 ? 0 : k % set.length;
+				const key = kind + vi;
+				let L = inst.get( key );
+				if ( ! L ) inst.set( key, L = { tpl: set[ vi ], kind, mats: [], cols: [], near: 0 } );
+				L.mats.push( m.clone() );
+				L.cols.push( ( kind === 'cedar' ? PAL.cedar[ t.c % 3 ] : PAL.sakura[ t.c ] ).clone() );
+				if ( t.near ) L.near ++;
 				continue;
 
 			}
@@ -390,13 +440,31 @@ export class Terrain {
 		mesh.matrixAutoUpdate = true;
 		mesh.position.set( 0, 0, 0 );
 		grp.add( mesh );
-		for ( const [ B, mat ] of [ [ PB.blossom.bark, this.barkMat ], [ PB.blossom.cards, this.blossomMat ], [ PB.cedar.cards, this.needleMat ] ] ) {
+		for ( const L of inst.values() ) {
 
-			if ( B.empty ) continue;
-			const tm = new THREE.Mesh( B.build(), mat );
-			tm.castShadow = lodLevel === 0;
-			tm.receiveShadow = true;
-			grp.add( tm );
+			const parts = lodLevel === 2 ? [ [ 'cards', this.farTrees[ L.kind ].mat ] ]
+				: [ [ 'bark', this.barkMat ], [ 'cards', L.kind === 'sakura' ? this.blossomMat : this.needleMat ] ];
+			// Instances are ordered roadside-first, shuffled, so instanceCount
+			// thins them evenly. Detailed chunks split the roadside trees off
+			// into their own batches, and only those cast sun shadows (onto the
+			// road): a whole chunk of forest in every cascade cost ~5 M
+			// triangles a frame for shade nobody sees under the canopy.
+			const n = L.mats.length;
+			const sets = lodLevel === 0 ? [ [ 0, L.near, true ], [ L.near, n, false ] ] : [ [ 0, n, false ] ];
+			for ( const [ a, b, roadside ] of sets ) {
+
+				if ( b <= a ) continue;
+				for ( const [ part, mat ] of parts ) {
+
+					const im = new THREE.Mesh( instancedGeometry( L.tpl[ part ], L.mats.slice( a, b ), L.cols.slice( a, b ) ), mat );
+					im.castShadow = roadside;
+					im.receiveShadow = true;
+					im.userData.treeInst = { total: b - a, near: lodLevel === 0 ? ( roadside ? b - a : 0 ) : L.near };
+					grp.add( im );
+
+				}
+
+			}
 
 		}
 

@@ -551,6 +551,12 @@ export class Cockpit {
 
 		const q = this.quality;
 		this.mirrorCam = new THREE.PerspectiveCamera( 32, 3.2, 0.5, 120 ); // short far plane = fewer chunks drawn
+		// coarser terrain + forest LODs in the (small) mirror: THREE.LOD divides
+		// distance by zoom; narrowing the fov cancels zoom's wider view
+		const Z = 0.35;
+		this.mirrorCam.zoom = Z;
+		this.mirrorCam.fov = THREE.MathUtils.radToDeg( 2 * Math.atan( Math.tan( THREE.MathUtils.degToRad( 16 ) ) * Z ) );
+		this.mirrorCam.updateProjectionMatrix();
 		this.mirrorCam.position.set( 0, roofY + 0.05, this.model.zOf( this.spec.length - 0.2 ) );
 		// cameras look down local -z, which is the car's rear: no rotation needed
 		// only layer 0: particles on LAYER_NO_MIRROR (5) are skipped in mirrors

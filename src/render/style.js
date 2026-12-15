@@ -25,9 +25,18 @@ export function resolveStyle( quality, params ) {
 		quality.bloom = true;
 		quality.chromatic = false;
 		quality.lightShafts = false;
-		quality.terrainDetail = Math.max( quality.terrainDetail, 1.5 );
+		quality.terrainDetail = Math.max( quality.terrainDetail, 1.25 );
 		quality.mirrors = true;
-		quality.mirrorSize = Math.max( quality.mirrorSize, 512 );
+		quality.mirrorSize = Math.min( Math.max( quality.mirrorSize, 384 ), 512 );
+		quality.mirrorRate = Math.max( quality.mirrorRate || 1, 3 );
+		// performance budget (a laptop RTX 4050 should hold 60 fps at 1080p):
+		// temporal AA replaces MSAA (MSAA on the 4-target G-buffer pass was the
+		// single biggest fill cost), render at 1x CSS pixels (TRAA resolves the
+		// edges; dynamic resolution scales the scene pass, never the canvas),
+		// fewer petals (lit, shadowed sprites)
+		quality.antialias = false;
+		quality.pixelRatioCap = Math.min( quality.pixelRatioCap, 1 );
+		quality.petals = Math.min( quality.petals, 2500 );
 
 	}
 

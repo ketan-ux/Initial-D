@@ -239,3 +239,125 @@ export function addPhotoTree( B, tpl, matrix, tint ) {
 	}
 
 }
+
+// Far-LOD impostor of a template: the tree drawn side-on into a canvas (each
+// foliage card's atlas image affine-mapped onto its triangle, bark filled,
+// back to front), shown on two crossed upright planes, each a front and a
+// back quad so a single-sided material can give both faces rounded,
+// crown-shaped normals. 8 triangles in place of ~200-560 per tree.
+const _ia = new THREE.Vector3(), _ib = new THREE.Vector3(), _ic = new THREE.Vector3();
+export function makeImpostor( tpl, atlasImage, { px = 512 } = {} ) {
+
+	const box = new THREE.Box3();
+	for ( const g of [ tpl.bark, tpl.cards ] ) box.union( new THREE.Box3().setFromBufferAttribute( g.attributes.position ) );
+	const E = Math.max( - box.min.x, box.max.x, - box.min.z, box.max.z );
+	const y0 = box.min.y, y1 = box.max.y;
+	const s = px / Math.max( 2 * E, y1 - y0 );
+	const W = Math.ceil( 2 * E * s ), H = Math.ceil( ( y1 - y0 ) * s );
+	const canvas = document.createElement( 'canvas' );
+	canvas.width = W; canvas.height = H;
+	const ctx = canvas.getContext( '2d' );
+	const IW = atlasImage.width, IH = atlasImage.height;
+	const toX = ( x ) => ( x + E ) * s, toY = ( y ) => ( y1 - y ) * s;
+	const tris = [];
+	for ( const [ part, g ] of [ [ 'bark', tpl.bark ], [ 'cards', tpl.cards ] ] ) {
+
+		const P = g.attributes.position, U = g.attributes.uv, C = g.attributes.color, I = g.index.array;
+		for ( let k = 0; k < I.length; k += 3 ) {
+
+			const a = I[ k ], b = I[ k + 1 ], c = I[ k + 2 ];
+			_ia.fromBufferAttribute( P, a ); _ib.fromBufferAttribute( P, b ); _ic.fromBufferAttribute( P, c );
+			const tone = ( C.getX( a ) + C.getY( a ) + C.getZ( a ) ) / 3;
+			tris.push( {
+				part, z: ( _ia.z + _ib.z + _ic.z ) / 3, tone,
+				col: [ C.getX( a ), C.getY( a ), C.getZ( a ) ],
+				d: [ toX( _ia.x ), toY( _ia.y ), toX( _ib.x ), toY( _ib.y ), toX( _ic.x ), toY( _ic.y ) ],
+				u: [ U.getX( a ) * IW, ( 1 - U.getY( a ) ) * IH, U.getX( b ) * IW, ( 1 - U.getY( b ) ) * IH, U.getX( c ) * IW, ( 1 - U.getY( c ) ) * IH ]
+			} );
+
+		}
+
+	}
+
+	// painter's order: the camera looks down -z, so the far side goes first
+	tris.sort( ( p, q ) => p.z - q.z );
+	const hasFilter = 'filter' in ctx;
+	const bark = new THREE.Color();
+	for ( const t of tris ) {
+
+		const [ x0, yy0, x1, yy1, x2, yy2 ] = t.d;
+		const area = ( x1 - x0 ) * ( yy2 - yy0 ) - ( x2 - x0 ) * ( yy1 - yy0 );
+		if ( Math.abs( area ) < 0.5 ) continue; // edge-on
+		// grow the clip a little about the centroid so a quad's two halves meet
+		const cx = ( x0 + x1 + x2 ) / 3, cy = ( yy0 + yy1 + yy2 ) / 3;
+		const grow = ( x, y ) => {
+
+			const dx = x - cx, dy = y - cy, l = Math.hypot( dx, dy ) || 1;
+			return [ x + dx / l * 0.6, y + dy / l * 0.6 ];
+
+		};
+
+		ctx.save();
+		ctx.beginPath();
+		ctx.moveTo( ...grow( x0, yy0 ) ); ctx.lineTo( ...grow( x1, yy1 ) ); ctx.lineTo( ...grow( x2, yy2 ) );
+		ctx.closePath();
+		if ( t.part === 'bark' ) {
+
+			// mean bark albedo is dark; the vertex colour carries the hue
+			bark.setRGB( t.col[ 0 ] * 0.16, t.col[ 1 ] * 0.16, t.col[ 2 ] * 0.16 );
+			ctx.fillStyle = bark.getStyle();
+			ctx.fill();
+			ctx.restore();
+			continue;
+
+		}
+
+		ctx.clip();
+		const [ u0, v0, u1, v1, u2, v2 ] = t.u;
+		const du1 = u1 - u0, dv1 = v1 - v0, du2 = u2 - u0, dv2 = v2 - v0;
+		const det = du1 * dv2 - du2 * dv1;
+		if ( Math.abs( det ) > 1e-6 ) {
+
+			const dx1 = x1 - x0, dy1 = yy1 - yy0, dx2 = x2 - x0, dy2 = yy2 - yy0;
+			const a = ( dx1 * dv2 - dx2 * dv1 ) / det, c = ( dx2 * du1 - dx1 * du2 ) / det;
+			const b = ( dy1 * dv2 - dy2 * dv1 ) / det, d = ( dy2 * du1 - dy1 * du2 ) / det;
+			ctx.setTransform( a, b, c, d, x0 - a * u0 - c * v0, yy0 - b * u0 - d * v0 );
+			if ( hasFilter ) ctx.filter = `brightness(${ Math.pow( t.tone, 1 / 2.2 ).toFixed( 3 ) })`;
+			ctx.drawImage( atlasImage, 0, 0 );
+
+		}
+
+		ctx.restore();
+
+	}
+
+	// geometry: two crossed planes, front + back quads
+	const B = new GeoBuilder( { color: true, sway: true } );
+	B.setColor( new THREE.Color( 1, 1, 1 ) ).setSway( 0 );
+	const vBot = 1 - ( y1 - y0 ) * s / H, uR = 2 * E * s / W;
+	const n = new THREE.Vector3();
+	for ( const ang of [ 0, Math.PI / 2 ] ) {
+
+		const hx = Math.cos( ang ), hz = - Math.sin( ang ); // plane's horizontal axis
+		const nx = - hz, nz = hx; // plane normal (horizontal)
+		for ( const face of [ 1, - 1 ] ) {
+
+			const corner = ( t, top ) => {
+
+				// rounded crown: corners lean out sideways, down at the foot,
+				// up at the top, and toward the viewer's side of the plane
+				n.set( hx * t * 0.7 + nx * face * 0.75, top ? 0.75 : - 0.25, hz * t * 0.7 + nz * face * 0.75 ).normalize();
+				return B.vertexN( hx * E * t, top ? y1 : y0, hz * E * t, ( t + 1 ) / 2 * uR, top ? 1 : vBot, n.x, n.y, n.z );
+
+			};
+
+			const l = face, r = - face; // keep each quad counter-clockwise from its own side
+			B.quad( corner( - l, false ), corner( - r, false ), corner( - r, true ), corner( - l, true ) );
+
+		}
+
+	}
+
+	return { canvas, cards: B.build() };
+
+}
