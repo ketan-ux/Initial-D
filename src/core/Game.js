@@ -171,7 +171,7 @@ export class Game {
 			// soft studio reflections for the showroom (paint, chrome, glass)
 			const pm = new THREE.PMREMGenerator( this.rs.renderer );
 			this.garage.scene.environment = pm.fromScene( new RoomEnvironment(), 0.04 ).texture;
-			this.garage.scene.environmentIntensity = 0.55;
+			this.garage.scene.environmentIntensity = 0.4;
 			pm.dispose();
 
 		}

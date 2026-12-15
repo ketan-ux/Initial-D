@@ -758,25 +758,32 @@ export class CarModel {
 		const lidB = new GeoBuilder( { color: false } );
 		const lensB = new GeoBuilder( { color: true, glow: true } );
 		const h = 0.1;
+		const lensGeo = popupLensGeometry( pu.w * 0.8, pu.d * 0.72 );
 		for ( const s of [ 1, - 1 ] ) {
 
 			const x = s * pu.x;
-			// housing (box hinged at its rear-top edge, local +z forward)
-			const housing = new THREE.BoxGeometry( pu.w, h, pu.d );
+			// housing (rounded box hinged at its rear-top edge, local +z forward)
+			const housing = new RoundedBoxGeometry( pu.w, h, pu.d, 3, 0.014 );
 			const mm = new THREE.Matrix4().makeTranslation( x, - h / 2, pu.d / 2 );
-			// top face samples the livery top band at the hood position; sides use black
+			// top face samples the livery top band at the hood position
 			lidB.addGeometry( housing, mm, {
 				uvRemap: ( u, v ) => [ ( pu.f + ( 1 - v ) * pu.d ) / spec.length, TOP_V0 + ( ( x + 1 ) / 2 ) * ( TOP_V1 - TOP_V0 ) ]
 			} );
-			// lens on the underside: faces forward once the pod stands up
-			// dark bezel with an inset, rounded lens so an open pod reads as a lamp
-			const bezel = new THREE.PlaneGeometry( pu.w * 0.94, pu.d * 0.9 ).rotateX( Math.PI / 2 );
-			lensB.setColor( 0x0d0c10 ).setGlow( 0 );
-			lensB.addGeometry( bezel, new THREE.Matrix4().makeTranslation( x, - h - 0.002, pu.d / 2 ) );
-			const lens = new THREE.CircleGeometry( 0.5, 20 ).scale( pu.w * 0.72, pu.d * 0.62, 1 ).rotateX( Math.PI / 2 );
-			lensB.setColor( 0xffeccc ).setGlow( 4 );
-			lensB.addGeometry( lens, new THREE.Matrix4().makeTranslation( x, - h - 0.004, pu.d / 2 ) );
-			lensB.setColor( 0x0d0c10 ).setGlow( 0 );
+			// lamp face on the underside (forward once the pod stands up): matte
+			// black bezel, a bright chrome reflector rim, then a domed
+			// rounded-rectangle sealed-beam lens with prism flutes
+			const face = new THREE.Matrix4().makeTranslation( x, - h - 0.002, pu.d / 2 );
+			lensB.setColor( 0x0b0b0d ).setGlow( 0 );
+			lensB.addGeometry( new RoundedBoxGeometry( pu.w * 0.95, 0.006, pu.d * 0.9, 2, 0.003 ), face );
+			lensB.setColor( 0xb8bcc4 ).setGlow( 0 );
+			lensB.addGeometry( popupLensGeometry( pu.w * 0.86, pu.d * 0.78, 0 ), new THREE.Matrix4().makeTranslation( x, - h - 0.0055, pu.d / 2 ) );
+			// glow is the light-type id (4 = headlamp); brightness rides on colour
+			lensB.setGlow( 4 );
+			const lensCol = new THREE.Color( 0xfff1da ), shaded = new THREE.Color();
+			lensB.addGeometry( lensGeo, new THREE.Matrix4().makeTranslation( x, - h - 0.0065, pu.d / 2 ), {
+				colorFn: ( v, i ) => shaded.copy( lensCol ).multiplyScalar( lensGeo.attributes.shade.getX( i ) )
+			} );
+			lensB.setColor( 0x0b0b0d ).setGlow( 0 );
 
 		}
 
@@ -1041,5 +1048,52 @@ function makeLightMaterial( u ) {
 	mat.fog = false;
 	void materialColor; void vertexColor;
 	return mat;
+
+}
+
+// Pop-up lamp lens: a rounded-rectangle (squircle) grid in the XZ plane,
+// facing -y (the pod's underside), domed outward, with a per-vertex `shade`
+// that is hot in the middle and falls off to the rim, rippled by vertical
+// prism flutes so the lit lamp has a sealed-beam texture instead of a flat
+// disc. dome = 0 gives a flat ring-shaped backing (the chrome reflector).
+function popupLensGeometry( w, d, dome = 0.007 ) {
+
+	const NX = 18, NZ = 12, pos = [], glow = [], idx = [];
+	for ( let j = 0; j <= NZ; j ++ ) for ( let i = 0; i <= NX; i ++ ) {
+
+		const a = i / NX - 0.5, b = j / NZ - 0.5;
+		const cheb = Math.max( Math.abs( a ), Math.abs( b ) ) * 2;
+		const sq = Math.pow( Math.pow( Math.abs( a * 2 ), 5 ) + Math.pow( Math.abs( b * 2 ), 5 ), 1 / 5 );
+		const k = sq > 1e-6 ? cheb / sq : 1; // square grid -> squircle
+		const x = a * k * w, z = b * k * d;
+		const r = cheb; // 0 centre .. 1 rim
+		pos.push( x, - dome * ( 1 - r * r ), z );
+		const flute = 0.86 + 0.14 * Math.cos( a * Math.PI * 2 * 7 );
+		glow.push( ( 0.5 + 0.5 * ( 1 - r * r ) ) * flute );
+
+	}
+
+	for ( let j = 0; j < NZ; j ++ ) for ( let i = 0; i < NX; i ++ ) {
+
+		const p0 = j * ( NX + 1 ) + i, p1 = p0 + 1, p2 = p0 + NX + 1, p3 = p2 + 1;
+		idx.push( p0, p1, p2, p1, p3, p2 );
+
+	}
+
+	const g = new THREE.BufferGeometry();
+	g.setAttribute( 'position', new THREE.Float32BufferAttribute( pos, 3 ) );
+	g.setAttribute( 'shade', new THREE.Float32BufferAttribute( glow, 1 ) );
+	g.setIndex( idx );
+	g.computeVertexNormals();
+	// the grid winds toward +y; flip so the lens faces down (-y)
+	const n = g.attributes.normal;
+	if ( n.getY( Math.floor( n.count / 2 ) ) > 0 ) {
+
+		g.index.array.reverse();
+		g.computeVertexNormals();
+
+	}
+
+	return g;
 
 }

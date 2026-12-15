@@ -208,9 +208,10 @@ function cedar( seed, hi ) {
 
 }
 
+let _templates = null;
 export function makePhotoTreeTemplates() {
 
-	return {
+	return _templates ??= {
 		sakura: [ [ sakura( 11, true ), sakura( 12, true ), sakura( 13, true ) ], [ sakura( 11, false ), sakura( 12, false ), sakura( 13, false ) ] ],
 		cedar: [ [ cedar( 21, true ), cedar( 22, true ) ], [ cedar( 21, false ), cedar( 22, false ) ] ]
 	};

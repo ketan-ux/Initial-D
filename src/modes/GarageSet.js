@@ -4,6 +4,13 @@ import { GeoBuilder } from '../render/GeoBuilder.js';
 import { toonMaterial } from '../render/toon.js';
 import { makeCanvas, canvasToTexture, createLightPool } from '../render/textures.js';
 import { mulberry32 } from '../core/math.js';
+import { STYLE } from '../render/style.js';
+import * as PR from '../render/photoreal.js';
+import { makePhotoTreeTemplates, addPhotoTree } from '../world/PhotoTrees.js';
+
+// Photoreal garage: low evening sun through the open door (also used by
+// Garage.js for the sky), lined up with the door from the default view.
+export const GARAGE_SUN = new THREE.Vector3( - 0.34, 0.17, - 0.92 ).normalize();
 
 // The tuner garage around the showroom turntable: concrete floor, corrugated
 // walls, steel beams, fluorescent tubes, enamel pendant lamps, red tool
@@ -38,6 +45,23 @@ export function buildGarageSet( quality ) {
 	};
 
 	const { w: W, d: D, h: H, doorW, doorH } = ROOM;
+	const photo = STYLE.photoreal;
+	if ( photo ) {
+
+		// real materials, not the anime purple cast: low-saturation hexes
+		// (walls, ceiling, steel, plate) go neutral-warm grey; painted tool
+		// chests, wood and tyres keep their colour
+		const setRaw = b.setColor.bind( b ), col = new THREE.Color(), hsl = {};
+		b.setColor = ( c, g, bl ) => {
+
+			if ( typeof c !== 'number' || g !== undefined ) return setRaw( c, g, bl );
+			col.setHex( c ).getHSL( hsl );
+			if ( hsl.s < 0.35 ) col.setHSL( 0.08, hsl.s * 0.3, hsl.l * 1.05 );
+			return setRaw( col );
+
+		};
+
+	}
 
 	// ---- shell -------------------------------------------------------------
 	// side walls: concrete block wainscot + corrugated sheet ribs above
@@ -212,8 +236,13 @@ export function buildGarageSet( quality ) {
 	// ---- outside: apron, sakura, lantern, mountains ---------------------------
 	b.setColor( 0x2b2934 );
 	b.addGeometry( new THREE.PlaneGeometry( doorW * 2 + 1, 9 ).rotateX( - Math.PI / 2 ), at( 0, 0.005, - D - 4.6 ) );
-	b.setColor( 0x2a3f45 );
-	b.addGeometry( new THREE.CircleGeometry( 70, 40 ).rotateX( - Math.PI / 2 ), at( 0, - 0.02, - D - 30 ) );
+	if ( ! photo ) {
+
+		b.setColor( 0x2a3f45 );
+		b.addGeometry( new THREE.CircleGeometry( 70, 40 ).rotateX( - Math.PI / 2 ), at( 0, - 0.02, - D - 30 ) );
+
+	}
+
 	for ( let i = 0; i < 260; i ++ ) {
 
 		const px = ( rng() - 0.5 ) * 22, pz = - D - 1 - rng() * 14;
@@ -251,10 +280,16 @@ export function buildGarageSet( quality ) {
 
 	};
 
-	tree( - doorW - 1.4, - D - 3.4, 1.1, 1 );
-	tree( doorW + 1.2, - D - 4.2, 1.05, - 1 );
-	tree( - 13, - D - 15, 1.2, 0, 4 );
-	tree( 12, - D - 19, 1.1, 0, 4 );
+	if ( photo ) group.add( buildPhotoOutside( rng ) );
+	else {
+
+		tree( - doorW - 1.4, - D - 3.4, 1.1, 1 );
+		tree( doorW + 1.2, - D - 4.2, 1.05, - 1 );
+		tree( - 13, - D - 15, 1.2, 0, 4 );
+		tree( 12, - D - 19, 1.1, 0, 4 );
+
+	}
+
 	// stone lantern (tōrō) by the apron
 	{
 
@@ -269,7 +304,7 @@ export function buildGarageSet( quality ) {
 	}
 
 	// dark forest clumps on the hillside below the ridges
-	for ( let i = 0; i < 70; i ++ ) {
+	for ( let i = 0; i < ( photo ? 0 : 70 ); i ++ ) {
 
 		const x = ( rng() - 0.5 ) * 110, z = - D - 30 - rng() * 40;
 		const r = 1.0 + rng() * 0.9;
@@ -294,13 +329,18 @@ export function buildGarageSet( quality ) {
 	};
 
 	// low enough that the ridgeline sits a few degrees up in the door frame
-	ridge( - 78, 0x3b2f66, 11, 6.5 );
-	ridge( - 110, 0x2c2452, 12, 10 );
+	if ( ! photo ) {
+
+		ridge( - 78, 0x3b2f66, 11, 6.5 );
+		ridge( - 110, 0x2c2452, 12, 10 );
+
+	}
 
 	const envMat = toonMaterial( { vertexColors: true, sway: true, rim: 0.25, glowAttr: 'glow' } );
 	const env = new THREE.Mesh( b.build(), envMat );
 	env.name = 'garageShell';
 	env.receiveShadow = true;
+	env.castShadow = photo;
 	group.add( env );
 
 	// concrete floor with stains and saw-cut joints
@@ -334,11 +374,33 @@ export function buildGarageSet( quality ) {
 	moon.position.set( - 47, 16.7, - 125 );
 	moon.lookAt( 4.2, 1.3, 5.3 );
 	moon.name = 'garageMoon';
-	group.add( moon );
+	if ( ! photo ) group.add( moon );
 
 	// ---- lights ------------------------------------------------------------------
 	const lights = [];
-	if ( quality.toon !== 'unlit' ) {
+	if ( photo ) {
+
+		// evening sun streaming in through the door, soft sky fill
+		group.add( new THREE.HemisphereLight( 0xcfd8e6, 0x3a3430, 0.3 ) );
+		const sun = new THREE.DirectionalLight( new THREE.Color().setRGB( 1, 0.72, 0.45 ), 3.4 );
+		sun.position.copy( GARAGE_SUN ).multiplyScalar( 30 );
+		sun.castShadow = true;
+		sun.shadow.mapSize.set( 2048, 2048 );
+		Object.assign( sun.shadow.camera, { left: - 14, right: 14, top: 14, bottom: - 14, near: 1, far: 70 } );
+		sun.shadow.bias = - 0.0004;
+		sun.shadow.normalBias = 0.03;
+		group.add( sun, sun.target );
+		for ( const [ x, z ] of pendants ) {
+
+			const s = new THREE.SpotLight( 0xffd2a0, 9, 9, 0.9, 0.7, 1.2 );
+			s.position.set( x, 2.95, z );
+			s.target.position.set( x * 0.4, 0, z * 0.4 );
+			group.add( s, s.target );
+			lights.push( s );
+
+		}
+
+	} else if ( quality.toon !== 'unlit' ) {
 
 		group.add( new THREE.HemisphereLight( 0x9c8fe0, 0x4a3a40, 1.15 ) );
 		const moonLight = new THREE.DirectionalLight( 0xb8c2ff, 0.9 );
@@ -370,6 +432,147 @@ export function buildGarageSet( quality ) {
 	}
 
 	return { group, lights };
+
+}
+
+// ---- photoreal exterior ---------------------------------------------------
+// Meadow and foothills rising to mountain ridges (one heightfield with the
+// triplanar grass/rock terrain material), real sakura by the door and sugi
+// cedars on the slopes, all fading into the evening haze.
+const fade = ( a, b, x ) => {
+
+	const t = Math.min( 1, Math.max( 0, ( x - a ) / ( b - a ) ) );
+	return t * t * ( 3 - 2 * t );
+
+};
+
+function noise2( seed ) {
+
+	const h = ( x, y ) => {
+
+		let n = ( x * 374761393 + y * 668265263 + seed * 982451653 ) | 0;
+		n = Math.imul( n ^ ( n >>> 13 ), 1274126177 );
+		return ( ( n ^ ( n >>> 16 ) ) >>> 0 ) / 4294967296;
+
+	};
+	const v = ( x, y ) => {
+
+		const xi = Math.floor( x ), yi = Math.floor( y ), fx = x - xi, fy = y - yi;
+		const sx = fx * fx * ( 3 - 2 * fx ), sy = fy * fy * ( 3 - 2 * fy );
+		const a = h( xi, yi ), b = h( xi + 1, yi ), c = h( xi, yi + 1 ), d = h( xi + 1, yi + 1 );
+		return a + ( b - a ) * sx + ( c - a ) * sy + ( a - b - c + d ) * sx * sy;
+
+	};
+	return ( x, y, oct = 5 ) => {
+
+		let s = 0, amp = 0.5, f = 1;
+		for ( let i = 0; i < oct; i ++ ) {
+
+			s += v( x * f, y * f ) * amp; amp *= 0.5; f *= 2.03;
+
+		}
+
+		return s;
+
+	};
+
+}
+
+function buildPhotoOutside( rng ) {
+
+	const { d: D, doorW } = ROOM;
+	const grp = new THREE.Group();
+	grp.name = 'garageOutside';
+	const n = noise2( 7 );
+	// height: flat yard by the door, rolling meadow, then ridges far out
+	const heightAt = ( x, z ) => {
+
+		const dist = Math.hypot( x * 0.8, z + D );
+		const yard = fade( 12, 40, dist );
+		const hills = ( n( x * 0.02, z * 0.02, 4 ) - 0.35 ) * 14 * yard;
+		const ridge = fade( 140, 330, dist ) * ( 6 + n( x * 0.008 + 3, z * 0.008, 5 ) * 52 ); // a few degrees up in the door frame
+		return Math.max( - 0.05, hills ) + ridge;
+
+	};
+
+	const SX = 900, SZ = 520, NX = 220, NZ = 150;
+	const geo = new THREE.PlaneGeometry( SX, SZ, NX, NZ ).rotateX( - Math.PI / 2 );
+	geo.translate( 0, 0, - D - SZ / 2 + 2 );
+	const pos = geo.attributes.position;
+	const cols = new Float32Array( pos.count * 3 );
+	const grass = new THREE.Color( 0x5f7136 ), dry = new THREE.Color( 0x7a7448 ), rock = new THREE.Color( 0x7d776e ), c = new THREE.Color();
+	for ( let i = 0; i < pos.count; i ++ ) {
+
+		const x = pos.getX( i ), z = pos.getZ( i );
+		const y = heightAt( x, z );
+		pos.setY( i, y - 0.03 );
+		c.copy( grass ).lerp( dry, n( x * 0.05 + 9, z * 0.05, 3 ) * 0.8 ).lerp( rock, fade( 25, 60, y ) * 0.6 );
+		cols[ i * 3 ] = c.r; cols[ i * 3 + 1 ] = c.g; cols[ i * 3 + 2 ] = c.b;
+
+	}
+
+	geo.setAttribute( 'color', new THREE.BufferAttribute( cols, 3 ) );
+	geo.computeVertexNormals();
+	const ground = new THREE.Mesh( geo, PR.terrainMaterial() );
+	ground.receiveShadow = true;
+	grp.add( ground );
+
+	// trees: two sakura framing the door, more down the lane, sugi forest on
+	// the slopes beyond
+	const T = makePhotoTreeTemplates();
+	const B = {
+		bark: new GeoBuilder( { color: true, sway: true } ),
+		blossom: new GeoBuilder( { color: true, sway: true } ),
+		needles: new GeoBuilder( { color: true, sway: true } )
+	};
+	const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3( 0, 1, 0 );
+	const tint = new THREE.Color();
+	const plant = ( kind, x, z, s, k, lo = false ) => {
+
+		q.setFromAxisAngle( up, rng() * Math.PI * 2 );
+		p.set( x, heightAt( x, z ) - 0.1, z );
+		sc.setScalar( s );
+		m.compose( p, q, sc );
+		const set = T[ kind ][ lo ? 1 : 0 ];
+		tint.setRGB( 1, 1, 1 );
+		addPhotoTree( { bark: B.bark, cards: kind === 'sakura' ? B.blossom : B.needles }, set[ k % set.length ], m, tint );
+
+	};
+
+	plant( 'sakura', - doorW - 1.6, - D - 3.6, 1.15, 0 );
+	plant( 'sakura', doorW + 1.5, - D - 4.6, 1.05, 1 );
+	for ( let i = 0; i < 10; i ++ ) {
+
+		// a loose double row along the lane
+		const side = i % 2 ? 1 : - 1;
+		plant( 'sakura', side * ( 8 + rng() * 6 ), - D - 12 - i * 5.5 - rng() * 3, 0.95 + rng() * 0.3, i, i > 5 );
+
+	}
+
+	for ( let i = 0; i < 240; i ++ ) {
+
+		const x = ( rng() - 0.5 ) * 260, z = - D - 45 - rng() * 120;
+		if ( Math.abs( x ) < 14 && z > - D - 80 ) continue; // keep the view down the lane open
+		plant( 'cedar', x, z, 0.9 + rng() * 0.5, i, true );
+
+	}
+
+	const barkMat = PR.barkMaterial();
+	for ( const [ g, mat, shadow ] of [
+		[ B.bark, barkMat, true ],
+		[ B.blossom, PR.foliageMaterial( PR.blossomAtlas() ), true ],
+		[ B.needles, PR.foliageMaterial( PR.needleAtlas(), { translucency: 0.25, roughness: 0.85 } ), false ]
+	] ) {
+
+		if ( g.empty ) continue;
+		const mesh = new THREE.Mesh( g.build(), mat );
+		mesh.castShadow = shadow;
+		mesh.receiveShadow = true;
+		grp.add( mesh );
+
+	}
+
+	return grp;
 
 }
 

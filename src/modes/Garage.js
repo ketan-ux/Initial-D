@@ -7,7 +7,9 @@ import { toonMaterial } from '../render/toon.js';
 import { createSky, FOG_COLOR } from '../render/sky.js';
 import { GeoBuilder } from '../render/GeoBuilder.js';
 import { Petals } from '../fx/Petals.js';
-import { buildGarageSet, ROOM } from './GarageSet.js';
+import { buildGarageSet, ROOM, GARAGE_SUN } from './GarageSet.js';
+import { STYLE } from '../render/style.js';
+import * as PR from '../render/photoreal.js';
 import { settings, setSetting, progress, saveProgress } from '../core/settings.js';
 
 // Interactive showroom: a tuner garage with the roll-up door open onto a
@@ -21,8 +23,19 @@ export class Garage {
 		this.rs = renderSystem;
 		this.quality = quality;
 		this.scene = new THREE.Scene();
-		this.scene.fog = new THREE.FogExp2( FOG_COLOR.getHex(), 0.012 );
-		this.scene.background = FOG_COLOR.clone();
+		if ( STYLE.photoreal ) {
+
+			// evening haze: the meadow stays crisp, the ridges fade blue-grey
+			this.scene.fog = new THREE.FogExp2( PR.HAZE_COLOR.getHex(), 0.0026 );
+			this.scene.background = PR.HAZE_COLOR.clone();
+
+		} else {
+
+			this.scene.fog = new THREE.FogExp2( FOG_COLOR.getHex(), 0.012 );
+			this.scene.background = FOG_COLOR.clone();
+
+		}
+
 		this.camera = new THREE.PerspectiveCamera( 46, window.innerWidth / window.innerHeight, 0.05, 600 );
 		this.camera.position.set( 4.2, 1.3, 5.3 );
 		this.rig = new THREE.Group();
@@ -41,7 +54,13 @@ export class Garage {
 	_build() {
 
 		const s = this.scene, q = this.quality;
-		this.sky = createSky();
+		if ( STYLE.photoreal ) {
+
+			this.sky = PR.createPhotoSky();
+			this.sky.sunPosition.value.copy( GARAGE_SUN );
+			s.userData.sky = this.sky;
+
+		} else this.sky = createSky();
 		s.add( this.sky );
 		const set = buildGarageSet( q );
 		s.add( set.group );

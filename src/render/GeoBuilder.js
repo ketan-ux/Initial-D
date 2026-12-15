@@ -16,9 +16,9 @@ export class GeoBuilder {
 
 	}
 
-	setColor( c, g = 1, b = 1 ) {
+	setColor( c, g, b ) {
 
-		if ( typeof c === 'number' ) {
+		if ( typeof c === 'number' && g === undefined ) {
 
 			// hex is sRGB: goes through colour management (linearised when the
 			// photoreal pipeline enables it; untouched in the anime pipeline)
