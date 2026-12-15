@@ -7,6 +7,10 @@ import { GeoBuilder } from '../render/GeoBuilder.js';
 import { toonMaterial, outlineMaterial, uRimColor, LAYER_OUTLINE, syncToonTwin } from '../render/toon.js';
 import { paintLivery, SIDE_Y0, SIDE_Y1, TOP_V0, TOP_V1, PLATE_UV, SWATCH } from './liveries.js';
 import { createBlobShadow } from '../render/textures.js';
+import { STYLE } from '../render/style.js';
+import { carPaintMaterial, carGlassMaterial, wheelMaterial } from '../render/photoreal.js';
+import { buildCarBody, shellMaterial } from './CarBody.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, lerp } from '../core/math.js';
 
 // Procedural, cel-shaded JDM car built from loft keyframes in carSpecs.js.
@@ -35,6 +39,32 @@ function interpKeys( keys, f ) {
 }
 
 const inRange = ( f, r ) => r && f >= r[ 0 ] && f <= r[ 1 ];
+
+// Centripetal-ish Catmull-Rom subdivision of a 2D profile polyline: `sub`
+// points per original segment, end points kept (so creases shared by two
+// profiles, like the belt line, stay sharp).
+function smoothProfile( pts, sub ) {
+
+	if ( sub <= 1 ) return pts.map( ( p ) => [ p[ 0 ], p[ 1 ] ] );
+	const out = [];
+	const P = ( i ) => pts[ Math.max( 0, Math.min( pts.length - 1, i ) ) ];
+	for ( let i = 0; i < pts.length - 1; i ++ ) {
+
+		const p0 = P( i - 1 ), p1 = P( i ), p2 = P( i + 1 ), p3 = P( i + 2 );
+		for ( let k = 0; k < sub; k ++ ) {
+
+			const t = k / sub, t2 = t * t, t3 = t2 * t;
+			const f = ( a, b, c, d ) => 0.5 * ( 2 * b + ( - a + c ) * t + ( 2 * a - 5 * b + 4 * c - d ) * t2 + ( - a + 3 * b - 3 * c + d ) * t3 );
+			out.push( [ f( p0[ 0 ], p1[ 0 ], p2[ 0 ], p3[ 0 ] ), f( p0[ 1 ], p1[ 1 ], p2[ 1 ], p3[ 1 ] ) ] );
+
+		}
+
+	}
+
+	out.push( [ ...pts[ pts.length - 1 ] ] );
+	return out;
+
+}
 
 export class CarModel {
 
@@ -71,6 +101,7 @@ export class CarModel {
 		this.livery = paintLivery( this.spec, index );
 		this.bodyMaterial.map = this.livery;
 		this.bodyMaterial.needsUpdate = true;
+		if ( this.shellMaterial?.userData.liveryNode ) this.shellMaterial.userData.liveryNode.value = this.livery;
 		syncToonTwin( this.bodyMaterial ); // VR lite twin, if any
 		old?.dispose();
 
@@ -81,8 +112,9 @@ export class CarModel {
 		const spec = this.spec;
 		const L = spec.length;
 		this.livery = paintLivery( spec, liveryIndex );
-		this.bodyMaterial = toonMaterial( { map: this.livery, rim: 0.55 } );
-		this.glassMaterial = makeGlassMaterial();
+		const photo = STYLE.photoreal;
+		this.bodyMaterial = photo ? carPaintMaterial( this.livery ) : toonMaterial( { map: this.livery, rim: 0.55 } );
+		this.glassMaterial = photo ? carGlassMaterial() : makeGlassMaterial();
 		this.lightMaterial = makeLightMaterial( this.uniforms );
 
 		const bodyB = new GeoBuilder( { color: false } );
@@ -94,7 +126,8 @@ export class CarModel {
 		const axles = [ spec.frontAxleF, spec.frontAxleF + spec.wheelbase ];
 		const rA = spec.wheelRadius * 1.13;
 		const fs = [];
-		const N = 46;
+		const N = photo ? 120 : 46; // photoreal: smooth body (more sections + profile subdivision)
+		const SUB = photo ? 3 : 1;
 		for ( let i = 0; i <= N; i ++ ) fs.push( ( i / N ) * L );
 		// extra sections around the arches for round wheel openings
 		for ( const fa of axles ) for ( let k = - 4; k <= 4; k ++ ) fs.push( fa + ( k / 4 ) * rA * 1.02 );
@@ -125,7 +158,7 @@ export class CarModel {
 			const upper = [
 				[ w1 * 0.985, ybelt ], [ w2, yEdge ], [ w2 * 0.52, lerp( yEdge, yCenter, 0.8 ) + crown ], [ 0, yCenter + crown * 0.5 ]
 			];
-			return { f, z, lower, upper, w1, ybelt, yEdge, yCenter, w2 };
+			return { f, z, lower: smoothProfile( lower, SUB ), upper: smoothProfile( upper, SUB ), w1, ybelt, yEdge, yCenter, w2 };
 
 		} );
 		this.sections = sections;
@@ -138,6 +171,12 @@ export class CarModel {
 		};
 
 		const topUV = ( x, f ) => [ f / L, TOP_V0 + clamp( ( x + 1 ) / 2, 0, 1 ) * ( TOP_V1 - TOP_V0 ) ];
+
+		// Organic SDF shell (CarBody.js) replaces the loft mesh in both styles;
+		// the loft sections above still drive the cockpit and detail metadata.
+		this.shell = buildCarBody( spec, this.midF, photo ? 0.018 : 0.028 );
+		this.shellMaterial = shellMaterial( { livery: this.livery, sectionTex: this.shell.sectionTex, spec, midF: this.midF }, { photo, toon: toonMaterial } );
+		if ( false ) { // legacy loft mesh (kept for reference; superseded by the SDF shell)
 
 		// ---- lower body (shared vertices, smooth) ------------------------
 		const lowerRows = [];
@@ -173,12 +212,15 @@ export class CarModel {
 			const fc = ( sections[ k ].f + sections[ k + 1 ].f ) / 2;
 			for ( let j = 0; j < M - 1; j ++ ) {
 
-				const sideSeg = j === 0 || j === M - 2;
+				// which segment of the original 3-segment half profile this is
+				const half = ( M - 1 ) / 2;
+				const orig = Math.floor( ( j < half ? j : M - 2 - j ) / SUB );
+				const sideSeg = orig === 0;
 				let isGlass = false;
 				if ( sideSeg ) isGlass = inRange( fc, g.side ) && ! pillar( fc );
 				else isGlass = inRange( fc, g.windshield ) || inRange( fc, g.rear );
 				// keep a body-coloured frame around the windshield / rear glass
-				if ( ! sideSeg && isGlass && ( j === 1 || j === M - 3 ) && ( inRange( fc, [ g.windshield[ 0 ], g.windshield[ 0 ] + 0.05 ] ) ) ) isGlass = false;
+				if ( ! sideSeg && isGlass && orig === 1 && ( inRange( fc, [ g.windshield[ 0 ], g.windshield[ 0 ] + 0.05 ] ) ) ) isGlass = false;
 				const B = isGlass ? glassB : bodyB;
 				const quad = [ [ k, j ], [ k + 1, j ], [ k + 1, j + 1 ], [ k, j + 1 ] ];
 				const ids = quad.map( ( [ kk, jj ] ) => {
@@ -263,28 +305,36 @@ export class CarModel {
 
 		}
 
-		// ---- details: bumpers, mirrors, spoiler, plates, exhaust, lights -----
-		this._details( bodyB, lightB, sections );
+		}
 
-		const bodyGeo = bodyB.build();
-		const body = new THREE.Mesh( bodyGeo, this.bodyMaterial );
+		// ---- details seated on the curved shell: plates, lamps, grille,
+		// mirrors, spoiler, exhaust, trims -----------------------------------
+		this._detailsSDF( bodyB, lightB, sections );
+
+		const body = new THREE.Mesh( this.shell.geometry, this.shellMaterial );
 		body.name = 'body';
 		body.castShadow = true;
+		body.receiveShadow = photo;
 		this.body = body;
-		const glass = new THREE.Mesh( glassB.build(), this.glassMaterial );
+		const trim = new THREE.Mesh( bodyB.build(), this.bodyMaterial );
+		trim.name = 'trim';
+		trim.castShadow = true;
+		// windows are painted on the shell; this group only exists so the
+		// cockpit view can toggle "glass" like before
+		const glass = new THREE.Group();
 		glass.name = 'glass';
 		this.glass = glass;
 		const lights = new THREE.Mesh( lightB.build(), this.lightMaterial );
 		lights.name = 'lights';
 		this.lights = lights;
-		this.chassis.add( body, glass, lights );
+		this.chassis.add( body, trim, glass, lights );
 		this.doorMirrors = new THREE.Mesh( this._mirrorGeo, this.bodyMaterial );
 		this.doorMirrors.name = 'doorMirrors';
 		this.chassis.add( this.doorMirrors );
 
 		if ( this.quality.outlines ) {
 
-			const hullGeo = hullB.build();
+			const hullGeo = this.shell.geometry;
 			// ensure outward normals for the inverted hull
 			const outline = new THREE.Mesh( hullGeo, outlineMaterial( 0.022 ) );
 			outline.name = 'outline';
@@ -401,6 +451,250 @@ export class CarModel {
 
 	}
 
+	// Details seated on the SDF shell by ray-marching onto its surface and
+	// orienting each part to the local normal: number plates, grille, lamps,
+	// door mirrors, spoiler, exhaust, and (photoreal) handles, wipers, antenna.
+	_detailsSDF( bodyB, lightB, sections ) {
+
+		const spec = this.spec, L = spec.length, S = this.shell, g = spec.glass;
+		const photo = STYLE.photoreal;
+		const V = ( x, y, z ) => new THREE.Vector3( x, y, z );
+		const sw = ( name ) => ( { uv: SWATCH[ name ] } );
+		const secAt = ( f ) => sections.reduce( ( a, s ) => ( Math.abs( s.f - f ) < Math.abs( a.f - f ) ? s : a ), sections[ 0 ] );
+		const zF = this.zOf( 0 ), zR = this.zOf( L );
+		const front = ( x, y ) => S.raycast( V( x, y, zF + 0.6 ), V( 0, 0, - 1 ), 1.6 );
+		const rear = ( x, y ) => S.raycast( V( x, y, zR - 0.6 ), V( 0, 0, 1 ), 1.6 );
+		const side = ( sd, y, f ) => S.raycast( V( sd * 1.4, y, this.zOf( f ) ), V( - sd, 0, 0 ), 1.6 );
+		const top = ( x, f ) => S.raycast( V( x, 2.2, this.zOf( f ) ), V( 0, - 1, 0 ), 2.2 );
+		const up = V( 0, 1, 0 );
+		// matrix: +Z of the part along the surface normal, kept upright
+		const seat = ( hit, out = 0, sx = 1 ) => {
+
+			const z = hit.normal.clone();
+			let x = new THREE.Vector3().crossVectors( up, z );
+			if ( x.lengthSq() < 1e-6 ) x.set( 1, 0, 0 );
+			x.normalize();
+			const y = new THREE.Vector3().crossVectors( z, x );
+			const m = new THREE.Matrix4().makeBasis( x.multiplyScalar( sx ), y, z );
+			return m.setPosition( hit.point.clone().addScaledVector( hit.normal, out ) );
+
+		};
+
+		const rb = ( w, h, d, r ) => new RoundedBoxGeometry( w, h, d, 2, Math.min( r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3 ) );
+		const plateUV = ( u, v ) => [ PLATE_UV.u0 + u * ( PLATE_UV.u1 - PLATE_UV.u0 ), PLATE_UV.v0 + v * ( PLATE_UV.v1 - PLATE_UV.v0 ) ];
+		const lamp = ( geo, m, hex, kind ) => {
+
+			lightB.setColor( hex ).setGlow( kind );
+			lightB.addGeometry( geo, m );
+
+		};
+
+		// number plates on a dark backing
+		for ( const [ hit, out ] of [ [ front( 0, 0.36 ), 0.012 ], [ rear( 0, 0.52 ), 0.012 ] ] ) {
+
+			if ( ! hit ) continue;
+			bodyB.addGeometry( rb( 0.36, 0.19, 0.02, 0.008 ), seat( hit, 0.004 ), sw( 'black' ) );
+			bodyB.addGeometry( new THREE.PlaneGeometry( 0.34, 0.17 ), seat( hit, out + 0.004 ), { uvRemap: plateUV } );
+
+		}
+
+		// grille: a dark recessed slot (pop-up cars) or intake, chrome slats
+		const gh = front( 0, spec.popup ? 0.46 : 0.42 );
+		if ( gh ) {
+
+			const fw = secAt( 0.05 ).w1;
+			bodyB.addGeometry( rb( fw * ( spec.popup ? 1.1 : 0.7 ), spec.popup ? 0.05 : 0.1, 0.03, 0.012 ), seat( gh, 0.002 ), sw( 'grille' ) );
+			if ( photo ) for ( let k = - 1; k <= 1; k ++ ) bodyB.addGeometry( rb( fw * ( spec.popup ? 1.05 : 0.66 ), 0.008, 0.012, 0.003 ), seat( gh, 0.014 ).multiply( new THREE.Matrix4().makeTranslation( 0, k * ( spec.popup ? 0.014 : 0.03 ), 0 ) ), sw( 'chrome' ) );
+
+		}
+
+		// tail lamps
+		const tailY = spec.tail.y;
+		for ( const sd of [ 1, - 1 ] ) {
+
+			if ( spec.tail.style === 'bar' ) {
+
+				const h0 = rear( sd * 0.46, tailY ), h1 = rear( sd * 0.15, tailY ), h2 = rear( sd * 0.56, tailY );
+				if ( h0 ) lamp( rb( 0.5, spec.tail.h, 0.03, 0.012 ), seat( h0, - 0.006 ), 0xff2a3a, 1 );
+				if ( h1 ) lamp( rb( 0.16, spec.tail.h * 0.9, 0.03, 0.01 ), seat( h1, - 0.004 ), 0xffffff, 3 );
+				if ( h2 ) lamp( rb( 0.28, spec.tail.h * 0.6, 0.03, 0.01 ), seat( h2, - 0.002 ), 0xff3b2a, 2 );
+
+			} else {
+
+				for ( let k = 0; k < 3; k ++ ) {
+
+					const h = rear( sd * ( 0.28 + k * 0.17 ), tailY );
+					if ( h ) lamp( new THREE.CylinderGeometry( 0.075, 0.075, 0.03, 24 ).rotateX( Math.PI / 2 ), seat( h, - 0.004 ), k === 0 ? 0xffffff : 0xff2a3a, k === 0 ? 3 : ( k === 2 ? 2 : 1 ) );
+
+				}
+
+			}
+
+			// amber front corner lamps
+			const fm = front( sd * secAt( 0.05 ).w1 * 0.72, 0.4 );
+			if ( fm ) lamp( rb( 0.2, 0.06, 0.03, 0.012 ), seat( fm, - 0.004 ), 0xffa020, 0 );
+			// side markers
+			const smh = side( sd, secAt( 0.35 ).ybelt - 0.12, 0.35 );
+			if ( smh ) lamp( rb( 0.1, 0.035, 0.016, 0.008 ), seat( smh, - 0.002 ), 0xffa020, 0 );
+
+		}
+
+		// high-mount brake light at the top of the rear glass
+		const hm = top( 0, g.rear[ 1 ] - 0.04 );
+		if ( hm ) lamp( rb( 0.3, 0.03, 0.025, 0.01 ), seat( hm, 0.004 ), 0xff2a3a, 2 );
+
+		// door mirrors: aero housing on a short stalk
+		const fmir = g.side[ 0 ] + 0.12;
+		const sm = secAt( fmir );
+		const mirB = new GeoBuilder( { color: false } );
+		for ( const sd of [ 1, - 1 ] ) {
+
+			const h = side( sd, sm.ybelt + 0.06, fmir );
+			if ( ! h ) continue;
+			const p = h.point;
+			const housing = new THREE.SphereGeometry( 1, 18, 12 ).scale( 0.07, 0.05, 0.08 );
+			mirB.addGeometry( housing, new THREE.Matrix4().makeTranslation( p.x + sd * 0.08, p.y + 0.02, p.z - 0.01 ), sw( 'black' ) );
+			mirB.addGeometry( new THREE.CylinderGeometry( 0.012, 0.016, 0.08, 10 ).rotateZ( Math.PI / 2 ), new THREE.Matrix4().makeTranslation( p.x + sd * 0.035, p.y + 0.012, p.z ), sw( 'black' ) );
+
+		}
+
+		this._mirrorGeo = mirB.build();
+
+		// spoiler
+		if ( spec.spoiler === 'wing' ) {
+
+			const h = top( 0, L - 0.25 );
+			if ( h ) {
+
+				const y = h.point.y;
+				for ( const sd of [ 1, - 1 ] ) bodyB.addGeometry( rb( 0.05, 0.17, 0.12, 0.015 ), new THREE.Matrix4().makeTranslation( sd * 0.55, y + 0.08, h.point.z ), sw( 'black' ) );
+				bodyB.addGeometry( rb( 1.5, 0.035, 0.3, 0.015 ), new THREE.Matrix4().makeRotationX( - 0.08 ).setPosition( 0, y + 0.17, h.point.z - 0.02 ), { uvRemap: ( u, v ) => [ 0.92 + u * 0.06, TOP_V0 + 0.2 + v * 0.05 ] } );
+
+			}
+
+		} else {
+
+			const f = spec.spoiler === 'trunk' ? L - 0.12 : g.rear[ 0 ] - 0.05;
+			const h = top( 0, f );
+			if ( h ) bodyB.addGeometry( rb( spec.spoiler === 'trunk' ? 1.3 : 1.12, 0.035, 0.15, 0.015 ), seat( h, 0.012 ).multiply( new THREE.Matrix4().makeRotationX( - Math.PI / 2 + 0.2 ) ), sw( 'black' ) );
+
+		}
+
+		// exhaust tip with a dark bore
+		const eh = rear( - 0.45, 0.27 );
+		if ( eh ) {
+
+			bodyB.addGeometry( new THREE.CylinderGeometry( 0.045, 0.045, 0.16, 20, 1, true ).rotateX( Math.PI / 2 ), seat( eh, 0.02 ), sw( 'chrome' ) );
+			bodyB.addGeometry( new THREE.CircleGeometry( 0.042, 20 ), seat( eh, 0.06 ), sw( 'rubber' ) );
+
+		}
+
+		if ( ! photo ) return;
+		// door handles under the belt line, chrome pull in a dark recess
+		const fh = ( g.pillars[ 1 ] ? g.pillars[ 1 ][ 0 ] : g.side[ 0 ] + 0.9 ) - 0.14;
+		const shd = secAt( fh );
+		for ( const sd of [ 1, - 1 ] ) {
+
+			const h = side( sd, shd.ybelt - 0.09, fh );
+			if ( ! h ) continue;
+			bodyB.addGeometry( rb( 0.17, 0.045, 0.012, 0.01 ), seat( h, - 0.002 ), sw( 'black' ) );
+			bodyB.addGeometry( rb( 0.14, 0.018, 0.016, 0.006 ), seat( h, 0.006 ), sw( 'chrome' ) );
+
+		}
+
+		// wipers parked at the base of the windshield
+		for ( const [ x0, x1 ] of [ [ - 0.6, - 0.04 ], [ 0.06, 0.62 ] ] ) {
+
+			const a = top( x0, g.windshield[ 0 ] + 0.06 ), b = top( x1, g.windshield[ 0 ] + 0.1 );
+			if ( ! a || ! b ) continue;
+			const pa = a.point.addScaledVector( a.normal, 0.012 ), pb = b.point.addScaledVector( b.normal, 0.012 );
+			const len = pa.distanceTo( pb );
+			const q = new THREE.Quaternion().setFromUnitVectors( V( 1, 0, 0 ), pb.clone().sub( pa ).normalize() );
+			bodyB.addGeometry( rb( len, 0.012, 0.02, 0.005 ), new THREE.Matrix4().compose( pa.clone().add( pb ).multiplyScalar( 0.5 ), q, V( 1, 1, 1 ) ), sw( 'black' ) );
+
+		}
+
+		// antenna on the left front fender, raked back
+		const ah = top( secAt( g.windshield[ 0 ] - 0.1 ).w1 * 0.88, g.windshield[ 0 ] - 0.1 );
+		if ( ah ) {
+
+			const a0 = ah.point;
+			const a1 = a0.clone().add( V( 0, 0.62, - 0.3 ) );
+			const q = new THREE.Quaternion().setFromUnitVectors( V( 0, 1, 0 ), a1.clone().sub( a0 ).normalize() );
+			bodyB.addGeometry( new THREE.CylinderGeometry( 0.0025, 0.004, a0.distanceTo( a1 ), 6 ), new THREE.Matrix4().compose( a0.clone().add( a1 ).multiplyScalar( 0.5 ), q, V( 1, 1, 1 ) ), sw( 'chrome' ) );
+
+		}
+
+	}
+
+	// Photoreal detail pass: window seals and belt mouldings, wipers, door
+	// handles, antenna, grille slats, exhaust bore, side markers, underbody.
+	_photoDetails( bodyB, lightB, sections ) {
+
+		const spec = this.spec, g = spec.glass;
+		const sw = ( name ) => ( { uv: SWATCH[ name ] } );
+		const secAt = ( f ) => sections.reduce( ( a, s ) => ( Math.abs( s.f - f ) < Math.abs( a.f - f ) ? s : a ), sections[ 0 ] );
+		const fwd = new THREE.Vector3( 0, 0, 1 );
+		const bar = ( a, b, w, h, name, B = bodyB ) => {
+
+			const len = a.distanceTo( b );
+			if ( len < 1e-4 ) return;
+			const q = new THREE.Quaternion().setFromUnitVectors( fwd, b.clone().sub( a ).normalize() );
+			const mm = new THREE.Matrix4().compose( a.clone().add( b ).multiplyScalar( 0.5 ), q, new THREE.Vector3( 1, 1, 1 ) );
+			B.addGeometry( new THREE.BoxGeometry( w, h, len ), mm, sw( name ) );
+
+		};
+
+		const sideSecs = sections.filter( ( s ) => inRange( s.f, g.side ) );
+		for ( const side of [ 1, - 1 ] ) {
+
+			for ( let k = 0; k < sideSecs.length - 1; k ++ ) {
+
+				const a = sideSecs[ k ], b = sideSecs[ k + 1 ];
+				// chrome belt moulding under the side glass
+				bar( new THREE.Vector3( side * ( a.w1 * 0.985 + 0.006 ), a.ybelt + 0.004, a.z ), new THREE.Vector3( side * ( b.w1 * 0.985 + 0.006 ), b.ybelt + 0.004, b.z ), 0.012, 0.018, 'chrome' );
+				// black rubber seal along the roof edge
+				bar( new THREE.Vector3( side * ( a.w2 + 0.004 ), a.yEdge, a.z ), new THREE.Vector3( side * ( b.w2 + 0.004 ), b.yEdge, b.z ), 0.012, 0.016, 'rubber' );
+
+			}
+
+			// door handle: chrome pull in a dark recess, just under the belt line
+			const fh = ( g.pillars[ 1 ] ? g.pillars[ 1 ][ 0 ] : g.side[ 0 ] + 0.9 ) - 0.12;
+			const sh = secAt( fh );
+			const hx = side * ( sh.w1 + 0.004 );
+			bodyB.addGeometry( new THREE.BoxGeometry( 0.012, 0.04, 0.16 ), new THREE.Matrix4().makeTranslation( hx, sh.ybelt - 0.09, sh.z ), sw( 'black' ) );
+			bodyB.addGeometry( new THREE.BoxGeometry( 0.016, 0.016, 0.13 ), new THREE.Matrix4().makeTranslation( hx + side * 0.006, sh.ybelt - 0.085, sh.z ), sw( 'chrome' ) );
+			// amber side marker on the front fender
+			const sm = secAt( 0.35 );
+			lightB.setColor( 0xffa020 ).setGlow( 0 );
+			lightB.addGeometry( new THREE.BoxGeometry( 0.012, 0.035, 0.1 ), new THREE.Matrix4().makeTranslation( side * ( sm.w1 + 0.003 ), sm.ybelt - 0.12, sm.z ) );
+
+		}
+
+		// wipers parked at the base of the windshield
+		const ws = secAt( g.windshield[ 0 ] + 0.07 );
+		const hAt = ( x ) => lerp( ws.yCenter, ws.yEdge, Math.min( 1, Math.abs( x ) / Math.max( ws.w2, 0.1 ) ) ) + 0.025;
+		for ( const [ x0, x1 ] of [ [ - 0.62, - 0.02 ], [ 0.04, 0.64 ] ] ) {
+
+			bar( new THREE.Vector3( x0, hAt( x0 ), ws.z - 0.01 ), new THREE.Vector3( x1, hAt( x1 ) + 0.01, ws.z + 0.03 ), 0.02, 0.012, 'black' );
+
+		}
+
+		// antenna on the left front fender, raked back
+		const sa = secAt( g.windshield[ 0 ] - 0.12 );
+		const ab = new THREE.Vector3( sa.w1 * 0.9, sa.ybelt + 0.02, sa.z );
+		bar( ab, ab.clone().add( new THREE.Vector3( 0, 0.62, - 0.32 ) ), 0.006, 0.006, 'chrome' );
+		// grille slats + exhaust bore
+		const zF = this.zOf( 0 ), zR = this.zOf( spec.length );
+		const front = secAt( 0.02 );
+		for ( let k = 0; k < 3; k ++ ) bodyB.addGeometry( new THREE.BoxGeometry( front.w1 * 1.0, 0.008, 0.02 ), new THREE.Matrix4().makeTranslation( 0, 0.41 + k * 0.018, zF + 0.025 ), sw( 'chrome' ) );
+		bodyB.addGeometry( new THREE.CylinderGeometry( 0.034, 0.034, 0.02, 12 ).rotateX( Math.PI / 2 ), new THREE.Matrix4().makeTranslation( - 0.45, 0.26, zR - 0.112 ), sw( 'rubber' ) );
+		// underbody pan (no see-through from low cameras)
+		const mid = secAt( spec.length / 2 );
+		bodyB.addGeometry( new THREE.BoxGeometry( mid.w1 * 1.8, 0.02, spec.length * 0.86 ), new THREE.Matrix4().makeTranslation( 0, 0.24, this.zOf( spec.length / 2 ) ), sw( 'rubber' ) );
+
+	}
+
 	// Fixed projector headlamps (S13): slim lenses in the nose fascia either
 	// side of a narrow grille. Same glow kind as the pop-up lenses.
 	_buildFixedLamps() {
@@ -413,11 +707,15 @@ export class CarModel {
 		for ( const s of [ 1, - 1 ] ) {
 
 			const x = s * Math.min( hl.x, w1 - hl.w / 2 - 0.02 );
+			// seat the lamp cluster on the curved nose
+			const hit = this.shell.raycast( new THREE.Vector3( x, y, zF + 0.6 ), new THREE.Vector3( 0, 0, - 1 ), 1.6 );
+			const zs = hit ? hit.point.z : zF;
+			const RB = ( w, h, d ) => new RoundedBoxGeometry( w, h, d, 2, Math.min( 0.012, h / 2 - 1e-3 ) );
 			b.setColor( 0x15141a ).setGlow( 0 );
-			b.addGeometry( new THREE.BoxGeometry( hl.w + 0.03, hl.h + 0.03, 0.05 ), new THREE.Matrix4().makeTranslation( x, y, zF - 0.01 ) );
+			b.addGeometry( RB( hl.w + 0.03, hl.h + 0.03, 0.05 ), new THREE.Matrix4().makeTranslation( x, y, zs - 0.012 ) );
 			b.setColor( 0xfff4d6 ).setGlow( 4 );
-			b.addGeometry( new THREE.BoxGeometry( hl.w * 0.55, hl.h, 0.05 ), new THREE.Matrix4().makeTranslation( x + s * hl.w * 0.18, y, zF + 0.005 ) );
-			b.addGeometry( new THREE.BoxGeometry( hl.w * 0.3, hl.h * 0.8, 0.05 ), new THREE.Matrix4().makeTranslation( x - s * hl.w * 0.28, y, zF + 0.004 ) );
+			b.addGeometry( RB( hl.w * 0.55, hl.h, 0.05 ), new THREE.Matrix4().makeTranslation( x + s * hl.w * 0.18, y, zs - 0.004 ) );
+			b.addGeometry( RB( hl.w * 0.3, hl.h * 0.8, 0.05 ), new THREE.Matrix4().makeTranslation( x - s * hl.w * 0.28, y, zs - 0.005 ) );
 
 		}
 
@@ -539,16 +837,33 @@ export class CarModel {
 
 		const ring = new THREE.TorusGeometry( r * 0.64, 0.018, 4, 20 ).rotateY( Math.PI / 2 );
 		b.addGeometry( ring, new THREE.Matrix4().makeTranslation( w * 0.45, 0, 0 ) );
+		const photo = STYLE.photoreal;
+		if ( photo ) {
+
+			// lug nuts + centre cap
+			b.setColor( 0xb9bcc6 );
+			for ( let i = 0; i < 4; i ++ ) {
+
+				const a = ( i / 4 ) * Math.PI * 2 + 0.4;
+				b.addGeometry( new THREE.CylinderGeometry( 0.011, 0.012, 0.03, 6 ).rotateZ( Math.PI / 2 ), new THREE.Matrix4().makeTranslation( w * 0.47, Math.cos( a ) * r * 0.1, Math.sin( a ) * r * 0.1 ) );
+
+			}
+
+			b.setColor( 0x2a2a30 );
+			b.addGeometry( new THREE.CylinderGeometry( r * 0.07, r * 0.08, 0.012, 14 ).rotateZ( Math.PI / 2 ), new THREE.Matrix4().makeTranslation( w * 0.48, 0, 0 ) );
+
+		}
+
 		const geo = b.build();
 
-		const mat = toonMaterial( { vertexColors: true, rim: 0.25 } );
+		const mat = photo ? wheelMaterial( this.uniforms ) : toonMaterial( { vertexColors: true, rim: 0.25 } );
 		// brake-disc heat glow + tyre wear tint (garage inspection)
 		const glow = attribute( 'glow', 'float' );
 		const heat = this.uniforms.discHeat;
 		const isTyre = float( 1 ).sub( step( - 0.5, glow ) );
 		const extra = vec3( 1.0, 0.35, 0.05 ).mul( glow.max( 0 ) ).mul( heat ).mul( 2.2 )
 			.add( vec3( 0.32, 0.28, 0.36 ).mul( isTyre ).mul( this.uniforms.wear ) ); // worn rubber goes shiny grey
-		mat.emissiveNode = mat.emissiveNode ? mat.emissiveNode.add( extra ) : extra;
+		if ( ! photo ) mat.emissiveNode = mat.emissiveNode ? mat.emissiveNode.add( extra ) : extra;
 		mat.userData.keepLit = true; // custom nodes; small on screen, so VR keeps it as is
 		this.wheelMaterial = mat;
 		const inst = new THREE.InstancedMesh( geo, mat, 4 );
@@ -556,7 +871,19 @@ export class CarModel {
 		inst.frustumCulled = false;
 		inst.castShadow = true;
 		this.wheels = inst;
+		inst.receiveShadow = photo;
 		this.root.add( inst );
+		if ( photo ) {
+
+			// brake calipers: steer with the hub but don't spin
+			const cal = new THREE.BoxGeometry( 0.05, r * 0.34, r * 0.24 );
+			cal.translate( - w * 0.1, r * 0.36, - r * 0.22 );
+			const calMat = new THREE.MeshPhysicalNodeMaterial( { color: spec.caliperColor ?? 0xb3141c, roughness: 0.35, metalness: 0.2, clearcoat: 0.8 } );
+			this.calipers = new THREE.InstancedMesh( cal, calMat, 4 );
+			this.calipers.frustumCulled = false;
+			this.root.add( this.calipers );
+
+		}
 		const fz = this.zOf( spec.frontAxleF ), rz = this.zOf( spec.frontAxleF + spec.wheelbase );
 		const tx = spec.track / 2;
 		this.wheelPos = [
@@ -603,10 +930,17 @@ export class CarModel {
 			const pos = new THREE.Vector3( p.x, p.y - this.wheelDrop[ i ], p.z );
 			this._wm.compose( pos, this._wq, this._ws );
 			inst.setMatrixAt( i, this._wm );
+			if ( this.calipers ) {
+
+				this._wq.setFromEuler( this._we.set( 0, steer + mirror, 0, 'YXZ' ) );
+				this.calipers.setMatrixAt( i, this._wm.compose( pos, this._wq, this._ws ) );
+
+			}
 
 		}
 
 		inst.instanceMatrix.needsUpdate = true;
+		if ( this.calipers ) this.calipers.instanceMatrix.needsUpdate = true;
 
 	}
 

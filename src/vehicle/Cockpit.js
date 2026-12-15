@@ -3,6 +3,12 @@ import { liveCanvasTexture } from '../render/textures.js';
 import { GeoBuilder } from '../render/GeoBuilder.js';
 import { toonMaterial, emissiveMaterial, addOutline } from '../render/toon.js';
 import { clamp, damp, KMH, MPH } from '../core/math.js';
+import { STYLE } from '../render/style.js';
+import { leatherMaterial } from '../render/photoreal.js';
+import { gloveGeometry, rimGripMatrix } from './HandModel.js';
+import { buildCockpitShell } from './CockpitShell.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mouldedTrimMaterial } from '../render/photoreal.js';
 import { settings } from '../core/settings.js';
 
 // Right-hand-drive cabin. Everything is in chassis space (+z fwd, +x left;
@@ -76,13 +82,6 @@ export class Cockpit {
 		const stackX = 0.04; // centre stack, a touch toward the driver
 
 		// ---- dashboard ---------------------------------------------------------
-		const topLen = dashF1 - dashF0;
-		add( b, INTERIOR, box( halfW * 2, 0.04, topLen ), M( 0, ( cowlY + faceY0 ) / 2, Z( ( dashF0 + dashF1 ) / 2 ), - Math.atan2( cowlY - faceY0, topLen ) ) );
-		add( b, EDGE, box( halfW * 2, 0.03, 0.04 ), M( 0, faceY0, Z( dashF1 ) ) ); // rolled rear lip catches the light
-		add( b, INTERIOR_DARK, box( halfW * 2, faceY0 - faceY1, 0.06 ), M( 0, ( faceY0 + faceY1 ) / 2, Z( dashF1 + 0.02 ) ) );
-		// lower knee bolster + passenger glovebox
-		add( b, INTERIOR, box( 0.62, 0.16, 0.12 ), M( e.x, faceY1 + 0.02, Z( dashF1 + 0.1 ), - 0.3 ) );
-		add( b, INTERIOR, box( 0.5, 0.17, 0.05 ), M( 0.5, faceY1 + 0.14, Z( dashF1 + 0.05 ) ) );
 		add( b, EDGE, box( 0.1, 0.02, 0.02 ), M( 0.5, faceY1 + 0.2, Z( dashF1 + 0.08 ) ) );
 
 		// gauge binnacle in front of the driver: visor hood + side cheeks
@@ -93,35 +92,28 @@ export class Cockpit {
 		const binF = dashF1 + 0.05;
 		const faceY = e.y - ( this.fEye - binF ) * 0.47;
 		const binTop = faceY + 0.085;
-		const hood = new THREE.CylinderGeometry( 0.21, 0.21, 0.16, 20, 1, true, Math.PI / 2, Math.PI ).rotateX( Math.PI / 2 ).scale( 1, 0.42, 1 );
-		add( b, INTERIOR, hood, M( e.x, binTop - 0.088, Z( binF + 0.06 ) ) );
-		add( b, EDGE, new THREE.TorusGeometry( 0.21, 0.007, 4, 20, Math.PI ).scale( 1, 0.42, 1 ), M( e.x, binTop - 0.088, Z( binF + 0.14 ) ) ); // stitched rim
-		add( b, INTERIOR_DARK, box( 0.44, faceY - faceY1 + 0.07, 0.07 ), M( e.x, ( faceY + 0.07 + faceY1 ) / 2, Z( binF - 0.015 ) ) ); // pod body down to the knee panel
-
 		// round eyeball vent at the driver's right, rectangular vents on the passenger side
+		// vent louvres sit inside the pockets moulded into the dash face
 		const ventPanel = ( x, y, w, h ) => {
 
-			add( b, INTERIOR_DARK, box( w + 0.03, h + 0.03, 0.03 ), M( x, y, Z( dashF1 + 0.04 ) ) );
-			add( b, VENT, box( w, h, 0.02 ), M( x, y, Z( dashF1 + 0.055 ) ) );
-			for ( let k = 1; k < 4; k ++ ) add( b, TRIM, box( w - 0.01, 0.006, 0.02 ), M( x, y - h / 2 + k * h / 4, Z( dashF1 + 0.06 ), 0.4 ) );
+			add( b, VENT, box( w - 0.004, h - 0.004, 0.012 ), M( x, y, Z( dashF1 + 0.005 ) ) );
+			for ( let k = 1; k < 4; k ++ ) add( b, TRIM, box( w - 0.012, 0.005, 0.016 ), M( x, y - h / 2 + k * h / 4, Z( dashF1 + 0.012 ), 0.4 ) );
 
 		};
 
-		add( b, INTERIOR_DARK, new THREE.CylinderGeometry( 0.05, 0.05, 0.03, 16 ).rotateX( Math.PI / 2 ), M( - halfW + 0.1, faceY0 - 0.08, Z( dashF1 + 0.04 ) ) );
-		add( b, VENT, new THREE.CylinderGeometry( 0.038, 0.038, 0.02, 16 ).rotateX( Math.PI / 2 ), M( - halfW + 0.1, faceY0 - 0.08, Z( dashF1 + 0.055 ) ) );
-		add( b, TRIM, box( 0.07, 0.008, 0.01 ), M( - halfW + 0.1, faceY0 - 0.08, Z( dashF1 + 0.068 ) ) );
-		ventPanel( 0.42, faceY0 - 0.08, 0.14, 0.055 );
-		ventPanel( halfW - 0.12, faceY0 - 0.08, 0.1, 0.055 );
+		add( b, VENT, new THREE.CylinderGeometry( 0.046, 0.046, 0.012, 20 ).rotateX( Math.PI / 2 ), M( - halfW + 0.1, faceY0 - 0.08, Z( dashF1 + 0.005 ) ) );
+		add( b, TRIM, new THREE.CylinderGeometry( 0.02, 0.02, 0.02, 14 ).rotateX( Math.PI / 2 ), M( - halfW + 0.1, faceY0 - 0.08, Z( dashF1 + 0.012 ) ) );
+		add( b, TRIM, box( 0.075, 0.007, 0.01 ), M( - halfW + 0.1, faceY0 - 0.08, Z( dashF1 + 0.02 ) ) );
+		ventPanel( 0.42, faceY0 - 0.08, 0.16, 0.064 );
+		ventPanel( halfW - 0.12, faceY0 - 0.08, 0.12, 0.064 );
 
 		// ---- centre stack: twin vents, cassette deck, climate panel, console --
 		const stackF = dashF1 + 0.05;
-		add( b, INTERIOR, box( 0.34, cowlY - 0.38 - 0.06, 0.08 ), M( stackX, ( cowlY - 0.06 + 0.38 ) / 2, Z( stackF ) ) );
 		for ( const s of [ - 1, 1 ] ) {
 
 			const vx = stackX + s * 0.08;
-			add( b, INTERIOR_DARK, box( 0.15, 0.075, 0.03 ), M( vx, faceY0 - 0.05, Z( stackF + 0.045 ) ) );
-			add( b, VENT, box( 0.13, 0.058, 0.02 ), M( vx, faceY0 - 0.05, Z( stackF + 0.055 ) ) );
-			for ( let k = 1; k < 4; k ++ ) add( b, EDGE, box( 0.125, 0.006, 0.022 ), M( vx, faceY0 - 0.08 + k * 0.0145, Z( stackF + 0.06 ), 0.35 ) );
+			add( b, VENT, box( 0.13, 0.064, 0.012 ), M( vx, faceY0 - 0.05, Z( stackF + 0.03 ) ) );
+			for ( let k = 1; k < 4; k ++ ) add( b, EDGE, box( 0.125, 0.005, 0.016 ), M( vx, faceY0 - 0.08 + k * 0.0155, Z( stackF + 0.037 ), 0.35 ) );
 
 		}
 
@@ -134,8 +126,7 @@ export class Cockpit {
 		for ( let k = 0; k < 3; k ++ ) add( b, TRIM, new THREE.CylinderGeometry( 0.013, 0.013, 0.025, 10 ).rotateX( Math.PI / 2 ), M( stackX - 0.07 + k * 0.07, climY, Z( stackF + 0.065 ) ) );
 		for ( let k = 0; k < 4; k ++ ) add( em, [ 1.6, 0.6, 0.15 ], box( 0.014, 0.006, 0.006 ), M( stackX - 0.09 + k * 0.06, climY + 0.02, Z( stackF + 0.062 ) ) );
 		// console + transmission tunnel back between the seats
-		add( b, INTERIOR_DARK, box( 0.26, 0.22, this.fEye - stackF + 0.1 ), M( stackX, 0.42, Z( ( stackF + this.fEye + 0.1 ) / 2 ) ) );
-		add( b, INTERIOR, box( 0.2, 0.03, 0.4 ), M( stackX, 0.54, Z( this.fEye - 0.05 ) ) );
+
 
 		// ---- pillars, header, visors, roof ------------------------------------
 		const pillar = ( x0, y0, z0, x1, y1, z1, w, d, color ) => {
@@ -149,54 +140,23 @@ export class Cockpit {
 
 		for ( const s of [ 1, - 1 ] ) {
 
-			pillar( s * ( sW.w2 - 0.04 ), cowlY, Z( wsF ), s * ( sR.w2 - 0.06 ), roofY, Z( roofF ), 0.1, 0.07, TRIM );
-			pillar( s * ( sW.w2 - 0.08 ), cowlY, Z( wsF + 0.04 ), s * ( sR.w2 - 0.1 ), roofY - 0.02, Z( roofF + 0.04 ), 0.035, 0.035, EDGE );
-
-		}
-
-		const roofLen = spec.glass.side[ 1 ] - roofF + 0.2;
-		add( b, 0x45424f, box( sR.w2 * 2, 0.02, roofLen ), M( 0, roofY, Z( roofF + roofLen / 2 - 0.1 ) ) );
-		add( b, TRIM, box( sR.w2 * 2, 0.07, 0.07 ), M( 0, roofY - 0.025, Z( roofF + 0.02 ) ) ); // header rail
-		for ( const s of [ 1, - 1 ] ) {
-
-			add( b, 0x55525f, box( 0.34, 0.014, 0.15 ), M( s * 0.36, roofY - 0.035, Z( roofF + 0.13 ), 0.12 ) ); // sun visors (stowed)
+			add( b, 0x55525f, new RoundedBoxGeometry( 0.34, 0.016, 0.15, 2, 0.007 ), M( s * 0.36, roofY - 0.035, Z( roofF + 0.13 ), 0.12 ) ); // sun visors (stowed)
 			add( b, INTERIOR_DARK, box( 0.03, 0.03, 0.03 ), M( s * 0.2, roofY - 0.03, Z( roofF + 0.06 ) ) );
 
 		}
 
-		if ( spec.glass.pillars[ 1 ] ) {
-
-			const fB = ( spec.glass.pillars[ 1 ][ 0 ] + spec.glass.pillars[ 1 ][ 1 ] ) / 2;
-			const sB = sec( fB );
-			for ( const s of [ 1, - 1 ] ) add( b, TRIM, box( 0.07, roofY - sB.ybelt, 0.12 ), M( s * ( sB.w2 + 0.02 ), ( roofY + sB.ybelt ) / 2, Z( fB ), 0, 0, s * 0.12 ) );
-
-		}
-
-		// ---- door cards ----------------------------------------------------------
+		// ---- door furniture (the moulded door cards come from CockpitShell) --
 		for ( const s of [ 1, - 1 ] ) {
 
-			const f0 = wsF + 0.12, f1 = spec.glass.side[ 1 ] - 0.1;
 			const x = s * ( halfW + 0.03 );
 			const belt = sW.ybelt;
-			add( b, INTERIOR, box( 0.04, belt - 0.3, f1 - f0 ), M( x, ( belt + 0.3 ) / 2, Z( ( f0 + f1 ) / 2 ) ) );
-			add( b, EDGE, box( 0.07, 0.03, f1 - f0 ), M( x - s * 0.01, belt + 0.005, Z( ( f0 + f1 ) / 2 ) ) ); // window sill
-			add( b, INTERIOR_DARK, box( 0.09, 0.05, 0.42 ), M( x - s * 0.045, belt - 0.13, Z( this.fEye - 0.12 ) ) ); // armrest
-			add( b, INTERIOR_DARK, box( 0.03, 0.2, 0.55 ), M( x - s * 0.02, 0.42, Z( this.fEye - 0.35 ) ) ); // map pocket
-			add( b, 0x1a1920, new THREE.CylinderGeometry( 0.06, 0.06, 0.02, 14 ).rotateZ( Math.PI / 2 ), M( x - s * 0.025, 0.47, Z( wsF + 0.35 ) ) ); // speaker
-			add( b, 0xc8c9d2, box( 0.02, 0.03, 0.09 ), M( x - s * 0.03, belt - 0.06, Z( this.fEye - 0.42 ) ) ); // door pull
-			add( b, EDGE, new THREE.CylinderGeometry( 0.012, 0.012, 0.06, 8 ).rotateZ( Math.PI / 2 ), M( x - s * 0.05, belt - 0.2, Z( this.fEye - 0.02 ) ) ); // window crank
+			add( b, 0xc8c9d2, new RoundedBoxGeometry( 0.02, 0.03, 0.09, 2, 0.008 ), M( x - s * 0.06, belt - 0.06, Z( this.fEye - 0.42 ) ) ); // door pull
+			add( b, EDGE, new THREE.CylinderGeometry( 0.012, 0.012, 0.06, 10 ).rotateZ( Math.PI / 2 ), M( x - s * 0.05, belt - 0.2, Z( this.fEye - 0.02 ) ) ); // window crank
+			add( b, 0x15141a, new THREE.CircleGeometry( 0.06, 20 ).rotateY( s * Math.PI / 2 ), M( x - s * 0.006, 0.47, Z( wsF + 0.35 ) ) ); // speaker grille
 
 		}
 
 		// ---- seats, rear shelf, floor ----------------------------------------
-		for ( const x of [ e.x, - e.x ] ) {
-
-			add( b, x === e.x ? 0x26232d : 0x2d2a35, box( 0.48, 0.1, 0.5 ), M( x, 0.36, e.z + 0.05 ) );
-			add( b, x === e.x ? 0x26232d : 0x2d2a35, box( 0.48, 0.7, 0.1 ), M( x, 0.72, e.z - 0.3, - 0.18 ) );
-			for ( const s of [ 1, - 1 ] ) add( b, 0xb03048, box( 0.06, 0.55, 0.12 ), M( x + s * 0.22, 0.74, e.z - 0.27, - 0.18 ) );
-
-		}
-
 		add( b, INTERIOR_DARK, box( halfW * 2, 0.06, 0.7 ), M( 0, sec( spec.glass.side[ 1 ] ).ybelt - 0.02, Z( spec.glass.side[ 1 ] + 0.25 ) ) );
 		add( b, 0x141219, box( halfW * 2, 0.02, 1.9 ), M( 0, 0.26, e.z + 0.35 ) );
 
@@ -232,6 +192,21 @@ export class Cockpit {
 		interior.name = 'interior';
 		this.group.add( interior );
 		addOutline( interior, 0.0035 );
+		// moulded dash, door cards, seats and pillar frame (one SDF each)
+		const sBp = spec.glass.pillars[ 1 ] ? ( ( fB ) => ( { f: fB, w2: sec( fB ).w2, belt: sec( fB ).ybelt } ) )( ( spec.glass.pillars[ 1 ][ 0 ] + spec.glass.pillars[ 1 ][ 1 ] ) / 2 ) : null;
+		const shell = buildCockpitShell( {
+			key: spec.id, e, Z, halfW, cowlY, roofY, faceY0, faceY1, dashF0, dashF1, binF, binTop, stackX, stackF,
+			fEye: this.fEye, wsF, roofF, sW, sR, sideEnd: spec.glass.side[ 1 ], belt: sW.ybelt, bPillar: sBp
+		}, STYLE.photoreal ? 0.011 : 0.018 );
+		this.mouldMat = STYLE.photoreal ? mouldedTrimMaterial() : this.interiorMat;
+		for ( const [ name, geo ] of Object.entries( shell ) ) {
+
+			const mm = new THREE.Mesh( geo, this.mouldMat );
+			mm.name = 'mould_' + name;
+			mm.receiveShadow = mm.castShadow = STYLE.photoreal;
+			this.group.add( mm );
+
+		}
 		const emMat = new THREE.MeshBasicNodeMaterial( { vertexColors: true } );
 		emMat.fog = false;
 		this.group.add( new THREE.Mesh( em.build(), emMat ) );
@@ -404,27 +379,18 @@ export class Cockpit {
 		b.setColor( 0xff8a1a );
 		b.addGeometry( new THREE.CylinderGeometry( 0.016, 0.016, 0.005, 12 ).rotateX( Math.PI / 2 ), new THREE.Matrix4().makeTranslation( 0, 0, 0.004 ) );
 
-		// gloved hands gripping the rim at roughly 9 and 3 (hidden in VR)
+		// gloved hands gripping the rim at roughly 10 and 2 (hidden in VR):
+		// the anatomical racing glove, seated on the rim in grip space
 		const gloves = new GeoBuilder( { color: true } );
-		this.handAngles = [ Math.PI - 0.42, 0.42 ]; // ~10 and ~2 o'clock: left, right (wheel space)
+		this.handAngles = [ Math.PI - 0.42, 0.42 ]; // wheel space: -x is the driver's right
+		this.handWrists = [];
+		const grip = gloveGeometry( 0.86, 0.95, 0.9 );
+		const gc = grip.attributes.color, gcol = new THREE.Color();
 		for ( const ang of this.handAngles ) {
 
-			const hm = new THREE.Matrix4().makeRotationZ( ang ).multiply( new THREE.Matrix4().makeTranslation( r, 0, 0 ) );
-			gloves.setColor( 0x3a3946 );
-			// palm wraps over the rim from the driver's side
-			gloves.addGeometry( new THREE.SphereGeometry( 0.042, 10, 8 ).scale( 0.85, 1.25, 0.8 ), hm.clone().multiply( new THREE.Matrix4().makeTranslation( 0.012, 0, - 0.03 ) ) );
-			// four fingers curled around the front of the rim
-			for ( let k = 0; k < 4; k ++ ) {
-
-				const fy = - 0.03 + k * 0.02;
-				gloves.addGeometry( new THREE.CapsuleGeometry( 0.0095, 0.03, 3, 6 ).rotateX( Math.PI / 2 ), hm.clone().multiply( new THREE.Matrix4().makeTranslation( - 0.012, fy, 0.012 ) ) );
-
-			}
-
-			gloves.setColor( 0x2a2933 );
-			gloves.addGeometry( new THREE.CapsuleGeometry( 0.011, 0.03, 3, 6 ), hm.clone().multiply( new THREE.Matrix4().makeTranslation( - 0.02, 0.045, - 0.015 ) ).multiply( new THREE.Matrix4().makeRotationZ( 0.6 ) ) ); // thumb
-			gloves.setColor( 0xa8a6b4 );
-			gloves.addGeometry( new THREE.CylinderGeometry( 0.032, 0.034, 0.03, 10 ).rotateX( Math.PI / 2 ), hm.clone().multiply( new THREE.Matrix4().makeTranslation( 0.03, - 0.01, - 0.075 ) ) ); // cuff
+			const { matrix, wrist } = rimGripMatrix( ang, r );
+			gloves.addGeometry( grip, matrix, { colorFn: ( v, i ) => gcol.fromBufferAttribute( gc, i ) } );
+			this.handWrists.push( wrist );
 
 		}
 
@@ -432,7 +398,8 @@ export class Cockpit {
 		const rimMesh = new THREE.Mesh( b.build(), mat );
 		spin.add( rimMesh );
 		addOutline( rimMesh, 0.003 );
-		this.gloves = new THREE.Mesh( gloves.build(), mat );
+		this.gloves = new THREE.Mesh( gloves.build(), STYLE.photoreal ? leatherMaterial() : mat );
+		this.gloves.castShadow = STYLE.photoreal;
 		addOutline( this.gloves, 0.003 );
 		spin.add( this.gloves );
 		this.group.add( wheel );
@@ -444,9 +411,13 @@ export class Cockpit {
 		// driver's sides; re-aimed every frame as the wheel turns
 		const e = this.eyePos;
 		const arm = new THREE.CylinderGeometry( 0.03, 0.04, 1, 10, 1, true ).translate( 0, 0.5, 0 );
-		const armMat = toonMaterial( { color: 0x6a6878, rim: 0.3, emissive: 0x0a090e } );
-		this.arms = [ 1, - 1 ].map( ( s ) => {
+		const armMat = STYLE.photoreal
+			? new THREE.MeshPhysicalNodeMaterial( { color: 0x2a2c33, roughness: 0.85, sheen: 0.6, sheenRoughness: 0.7, sheenColor: new THREE.Color( 0.5, 0.5, 0.55 ) } )
+			: toonMaterial( { color: 0x6a6878, rim: 0.3, emissive: 0x0a090e } );
+		// each sleeve runs back to the elbow on its own side of the body
+		this.arms = this.handAngles.map( ( ang ) => {
 
+			const s = Math.cos( ang ) > 0 ? 1 : - 1;
 			const a = new THREE.Mesh( arm, armMat );
 			a.userData.elbow = new THREE.Vector3( e.x + s * 0.3, e.y - 0.5, e.z + 0.06 );
 			this.group.add( a );
@@ -466,7 +437,7 @@ export class Cockpit {
 		this.handAngles.forEach( ( ang, i ) => {
 
 			const a = this.arms[ i ];
-			const w = this._wrist.set( Math.cos( ang ) * ( r + 0.03 ), Math.sin( ang ) * ( r + 0.03 ) - 0.01, - 0.085 );
+			const w = this._wrist.copy( this.handWrists[ i ] );
 			w.applyMatrix4( this.wheelSpin.matrix ).applyMatrix4( this.wheel.matrix );
 			const el = a.userData.elbow;
 			a.position.copy( w );

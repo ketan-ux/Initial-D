@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hand test</title></head>
+<body style="margin:0;background:#334">
+<script type="module">
+// The anatomical racing glove on a stand-in rim, photoreal leather, studio
+// light, three views (front of fist, back of hand, from the wrist).
+import * as THREE from 'three/webgpu';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { gloveGeometry } from '/src/vehicle/HandModel.js';
+import { leatherMaterial } from '/src/render/photoreal.js';
+const qs = new URLSearchParams( location.search );
+const r = new THREE.WebGPURenderer( { forceWebGL: true, antialias: true } );
+r.setSize( 1200, 400 ); document.body.appendChild( r.domElement );
+await r.init();
+r.toneMapping = THREE.AgXToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color( 0x8890a0 );
+const pm = new THREE.PMREMGenerator( r ); scene.environment = pm.fromScene( new RoomEnvironment(), 0.04 ).texture;
+const sun = new THREE.DirectionalLight( 0xffffff, 2.5 ); sun.position.set( 1, 2, 1.5 ); scene.add( sun );
+const c = +( qs.get( 'curl' ) ?? 0.9 );
+for ( const side of [ - 1, 1 ] ) {
+
+	const g = new THREE.Group(); g.position.x = side * 0.09;
+	const glove = new THREE.Mesh( gloveGeometry( c, c, c ), leatherMaterial() );
+	glove.scale.x = side; g.add( glove );
+	const rod = new THREE.Mesh( new THREE.CylinderGeometry( 0.019, 0.019, 0.16, 24 ).rotateX( Math.PI / 2 ), new THREE.MeshStandardMaterial( { color: 0x222226, roughness: 0.5 } ) );
+	g.add( rod ); scene.add( g );
+
+}
+const cam = new THREE.PerspectiveCamera( 32, 1, 0.01, 5 );
+const views = [ [ - 0.35, 0.05, - 0.05 ], [ 0.35, 0.12, 0.08 ], [ 0.05, 0.4, 0.1 ] ];
+r.setScissorTest( true );
+views.forEach( ( p, i ) => {
+
+	cam.position.set( ...p ); cam.lookAt( 0, 0.02, 0 );
+	r.setViewport( i * 400, 0, 400, 400 ); r.setScissor( i * 400, 0, 400, 400 );
+	r.render( scene, cam );
+
+} );
+window.__done = true;
+</script></body></html>

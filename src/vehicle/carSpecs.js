@@ -25,6 +25,7 @@ export const CARS = {
 		tireWidth: 0.19,
 		rimColor: 0x8b8f9c,
 		rimStyle: 'mesh8',
+		blackBumpers: true,
 		loft: [
 			[ 0.00, 0.66, 0.70, 0.56, 0.30, 0.50, 0.58, 0.60 ],
 			[ 0.07, 0.75, 0.78, 0.66, 0.24, 0.60, 0.66, 0.68 ],

@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { RenderSystem } from './renderer.js';
 import { applyPreset, quality, isMobile } from './quality.js';
-import { resolveStyle } from '../render/style.js';
+import { resolveStyle, STYLE } from '../render/style.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { settings, setSetting, progress } from './settings.js';
 import { bus } from './events.js';
 import { clamp, damp, lerp, wrapAngle } from './math.js';
@@ -163,6 +164,15 @@ export class Game {
 		this.menus.setProgress( 0.88, 'Opening the garage' );
 		this.garage = new Garage( this.rs, q );
 		this.garage.camera.layers.enable( LAYER_OUTLINE );
+		if ( STYLE.photoreal ) {
+
+			// soft studio reflections for the showroom (paint, chrome, glass)
+			const pm = new THREE.PMREMGenerator( this.rs.renderer );
+			this.garage.scene.environment = pm.fromScene( new RoomEnvironment(), 0.04 ).texture;
+			this.garage.scene.environmentIntensity = 0.55;
+			pm.dispose();
+
+		}
 		this.demo = new TitleDemo( this.world, this.scene, q );
 		this.demo.start();
 

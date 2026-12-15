@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu';
 
 // Accumulates vertices for merged, single-draw-call meshes (road chunks,
 // terrain + foliage, car bodies). Attributes: position, uv, color, glow, sway.
+const _c = new THREE.Color();
+
 export class GeoBuilder {
 
 	constructor( { color = true, glow = false, sway = false } = {} ) {
@@ -18,7 +20,10 @@ export class GeoBuilder {
 
 		if ( typeof c === 'number' ) {
 
-			this.cr = ( ( c >> 16 ) & 255 ) / 255; this.cg = ( ( c >> 8 ) & 255 ) / 255; this.cb = ( c & 255 ) / 255;
+			// hex is sRGB: goes through colour management (linearised when the
+			// photoreal pipeline enables it; untouched in the anime pipeline)
+			_c.setHex( c );
+			this.cr = _c.r; this.cg = _c.g; this.cb = _c.b;
 
 		} else if ( c && c.isColor ) {
 

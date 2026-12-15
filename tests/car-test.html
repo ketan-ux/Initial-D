@@ -1,38 +1,39 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>car test</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style></head>
-<body><div id="app" style="width:100%;height:100%"></div>
+<html lang="en"><head><meta charset="utf-8"><title>Car body test</title></head>
+<body style="margin:0;background:#334">
 <script type="module">
+// SDF car shell with its paint shader, studio light, three angles.
 import * as THREE from 'three/webgpu';
-import { RenderSystem } from '/src/core/renderer.js';
-import { applyPreset } from '/src/core/quality.js';
-import { CarModel } from '/src/vehicle/CarModel.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CARS } from '/src/vehicle/carSpecs.js';
-const params = new URLSearchParams(location.search);
-const q = applyPreset(params.get('preset') || 'high'); q.post = false;
-const rs = new RenderSystem(q);
-await rs.init(document.getElementById('app'));
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x3a2a5a);
-const cam = new THREE.PerspectiveCamera(40, innerWidth/innerHeight, 0.1, 200);
-scene.add(new THREE.HemisphereLight(0x9a88e0, 0x3a2a48, 1.25));
-const dl = new THREE.DirectionalLight(0xd2ccff, 1.7); dl.position.set(-3, 6, 4); scene.add(dl);
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(40,40).rotateX(-Math.PI/2), new THREE.MeshToonNodeMaterial({color:0x4a4060}));
-scene.add(ground);
-const ids = (params.get('cars')||'ae86,fd3s').split(',');
-ids.forEach((id, i) => {
-  const car = new CarModel(CARS[id], +(params.get('livery')||0), q);
-  car.root.position.x = (i - (ids.length-1)/2) * 2.6;
-  car.root.rotation.y = +(params.get('yaw')||0.6);
-  if (params.get('lights')==='1') car.setHeadlights(true);
-  for (let k=0;k<60;k++) car.update(1/30, { brake: params.get('brake')==='1' ? 1 : 0, steerAngle: 0.3, wheelSpin: 0, discHeat: +(params.get('heat')||0) });
-  scene.add(car.root);
-});
-const d = +(params.get('dist')||8), el = +(params.get('el')||0.25), az = +(params.get('az')||0);
-cam.position.set(Math.sin(az)*d, 1.0 + d*Math.sin(el), Math.cos(az)*d);
-cam.lookAt(0, 0.6, 0);
-await rs.renderer.compileAsync(scene, cam);
-rs.render(scene, cam);
-console.log('drawcalls', rs.renderer.info.render.drawCalls, 'tris', rs.renderer.info.render.triangles);
+import { buildCarBody, shellMaterial } from '/src/vehicle/CarBody.js';
+import { paintLivery } from '/src/vehicle/liveries.js';
+import { STYLE } from '/src/render/style.js';
+STYLE.photoreal = true;
+const qs = new URLSearchParams( location.search );
+const spec = CARS[ qs.get( 'car' ) || 'ae86' ];
+const r = new THREE.WebGPURenderer( { forceWebGL: true, antialias: true } );
+r.setSize( 1200, 400 ); document.body.appendChild( r.domElement );
+await r.init();
+r.toneMapping = THREE.AgXToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color( 0x9aa3b0 );
+const pm = new THREE.PMREMGenerator( r ); scene.environment = pm.fromScene( new RoomEnvironment(), 0.04 ).texture;
+scene.environmentIntensity = 0.6;
+const sun = new THREE.DirectionalLight( 0xfff0dd, 2.2 ); sun.position.set( 3, 5, 2 ); scene.add( sun );
+const midF = spec.frontAxleF + spec.wheelbase / 2;
+const B = buildCarBody( spec, midF, 0.02 );
+const mat = shellMaterial( { livery: paintLivery( spec, +( qs.get( 'livery' ) || 0 ) ), sectionTex: B.sectionTex, spec, midF }, { photo: true } );
+const car = new THREE.Mesh( B.geometry, mat ); scene.add( car );
+const floor = new THREE.Mesh( new THREE.PlaneGeometry( 20, 20 ).rotateX( - Math.PI / 2 ), new THREE.MeshStandardMaterial( { color: 0x555555, roughness: 0.8 } ) ); scene.add( floor );
+const cam = new THREE.PerspectiveCamera( 30, 1, 0.1, 50 );
+const views = [ [ 3.4, 1.3, 5.2 ], [ 7.5, 0.9, 0.2 ], [ - 3.6, 1.6, - 5.0 ] ];
+r.setScissorTest( true );
+views.forEach( ( p, i ) => {
+
+	cam.position.set( ...p ); cam.lookAt( 0, 0.65, 0 );
+	r.setViewport( i * 400, 0, 400, 400 ); r.setScissor( i * 400, 0, 400, 400 );
+	r.render( scene, cam );
+
+} );
 window.__done = true;
 </script></body></html>

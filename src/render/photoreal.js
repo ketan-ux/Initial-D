@@ -3,7 +3,7 @@ import {
 	pass, mrt, output, normalView, packNormalToRGB, unpackRGBToNormal, metalness, roughness, velocity,
 	sample, vec2, vec3, vec4, float, uniform, texture, uv, positionWorld, normalWorld, attribute, vertexColor,
 	mix, step, smoothstep, select, triplanarTexture, bumpMap, normalMap, positionLocal, sin, max, min,
-	blendColor, materialColor
+	blendColor, materialColor, normalLocal
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
@@ -694,6 +694,11 @@ export function wheelMaterial( u ) {
 	mat.roughnessNode = isTyre.mul( float( 0.86 ).sub( rib.mul( 0.08 ) ).sub( u.wear.mul( 0.3 ) ) )
 		.add( isRim.mul( 0.22 ) ).add( isDisc.mul( 0.38 ) );
 	mat.clearcoatNode = isRim.mul( 0.6 );
+	// tread: three circumferential grooves plus sipe blocks on the contact face
+	const onTread = isTyre.mul( smoothstep( 0.55, 0.25, normalLocal.x.abs() ) );
+	const grooves = smoothstep( 0.82, 0.97, sin( positionLocal.x.mul( 190 ) ).abs() );
+	const blocks = smoothstep( 0.9, 0.99, sin( positionLocal.y.atan( positionLocal.z ).mul( 70 ) ).abs() ).mul( 0.5 );
+	mat.normalNode = bumpMap( grooves.add( blocks ).mul( onTread ).negate(), float( 0.8 ) );
 	const extra = vec3( 1.0, 0.35, 0.05 ).mul( k.max( 0 ) ).mul( u.discHeat ).mul( 4.0 );
 	mat.emissiveNode = extra;
 	return mat;
@@ -781,16 +786,30 @@ export function foliageMaterial( atlas, { sun = SUN_DIR, translucency = 0.55, ro
 
 }
 
-export function leatherMaterial( { color = 0x1a1a1e } = {} ) {
+export function leatherMaterial( { color = 0xffffff } = {} ) {
 
 	const L = leatherTextures();
 	const mat = new THREE.MeshPhysicalNodeMaterial( {
-		color, vertexColors: true, roughness: 0.55, metalness: 0, sheen: 0.35, sheenRoughness: 0.5,
-		sheenColor: new THREE.Color( 0.35, 0.33, 0.33 ), clearcoat: 0.25, clearcoatRoughness: 0.35
+		color, vertexColors: true, roughness: 0.62, metalness: 0, sheen: 0.15, sheenRoughness: 0.6,
+		sheenColor: new THREE.Color( 0.3, 0.3, 0.3 ), clearcoat: 0.12, clearcoatRoughness: 0.45
 	} );
 	mat.normalMap = L.normal;
-	mat.normalScale = new THREE.Vector2( 0.9, 0.9 );
+	mat.normalScale = new THREE.Vector2( 0.35, 0.35 );
 	mat.roughnessMap = L.rough;
+	return mat;
+
+}
+
+// Moulded cabin trim: slush-moulded vinyl/plastic with a fine leather-like
+// grain (triplanar bump: the SDF mouldings have no UVs), satin sheen.
+export function mouldedTrimMaterial() {
+
+	const L = leatherTextures();
+	const mat = new THREE.MeshPhysicalNodeMaterial( { vertexColors: true, roughness: 0.68, sheen: 0.25, sheenRoughness: 0.6, sheenColor: new THREE.Color( 0.25, 0.25, 0.27 ) } );
+	const grain = triplanarTexture( texture( L.rough ), null, null, float( 9 ) ).r;
+	mat.normalNode = bumpMap( grain, float( 0.35 ) );
+	mat.roughnessNode = float( 0.6 ).add( grain.mul( 0.15 ) );
+	mat.envMapIntensity = 0.6; // the cabin is shaded by the roof
 	return mat;
 
 }
