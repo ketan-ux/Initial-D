@@ -123,6 +123,7 @@ export class Race {
 		// grid slots: cars are held here (engine free to rev) until the green lamp
 		this.gridPose = this.cars.map( ( c ) => ( { x: c.physics.x, z: c.physics.z, heading: c.physics.heading } ) );
 
+		for ( const c of this.cars ) c.parked = false;
 		this.phase = 'staging';
 		this.phaseTime = 0;
 		this.raceTime = 0;
@@ -199,12 +200,28 @@ export class Race {
 
 		}
 
+		// parked cars hold still: the AI drivers would otherwise overwrite the
+		// brakes every step and the cars crept downhill out of the lot
+		for ( const c of this.cars ) {
+
+			if ( ! c.parked ) continue;
+			const cp = c.physics;
+			cp.controls.throttle = 0; cp.controls.brake = 1; cp.controls.handbrake = 1; cp.controls.steer = 0;
+
+		}
+
 		const held = this.phase === 'staging' || this.phase === 'countdown';
 		this.cars.forEach( ( c, k ) => {
 
 			const p = c.physics;
-			p.applyAutoReverseControls();
+			if ( ! c.parked ) p.applyAutoReverseControls(); // brake at rest must not select reverse in the lot
 			p.step( dt );
+			if ( c.parked && p.speed < 0.6 ) {
+
+				p.vx = 0; p.vz = 0; p.yawRate = 0; // static friction: settled in its bay
+
+			}
+
 			if ( held ) {
 
 				// no jump starts: pin the car to its grid slot, keep the revs
@@ -556,6 +573,7 @@ export class Race {
 				p.controls.throttle = 0;
 				p.controls.brake = 1;
 				p.controls.handbrake = p.speed < 0.5 ? 1 : 0;
+				if ( p.speed < 3 ) car.parked = true; // held by step() from here on
 
 			}
 

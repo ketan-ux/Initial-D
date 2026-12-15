@@ -46,6 +46,7 @@ export class Terrain {
 		this.onProgress = onProgress;
 		this.rng = mulberry32( 1986 );
 		this.treeGeos = makeTreeGeos();
+		this.treePoints = []; // x, z pairs (tests: clearance checks)
 		PAL = STYLE.photoreal ? PAL_PHOTO : PAL_ANIME;
 		if ( STYLE.photoreal ) {
 
@@ -194,6 +195,21 @@ export class Terrain {
 			const x = x0 + rng() * size, z = z0 + rng() * size;
 			const d = dAt( x, z );
 			if ( d < W + 2.2 ) continue;
+			// keep clear of the actual physics wall on that side, which widens
+			// for the summit and cooldown lots: trees used to grow inside the
+			// cooldown lot, and the post-race autopilot parked into them
+			if ( d < W + 40 ) {
+
+				const i = this.track.nearestIndex( x, z, 60 );
+				if ( i >= 0 ) {
+
+					const lat = ( x - this.track.px[ i ] ) * this.track.lx[ i ] + ( z - this.track.pz[ i ] ) * this.track.lz[ i ];
+					const wall = lat > 0 ? this.track.wallL[ i ] : this.track.wallR[ i ];
+					if ( d < wall + 4 ) continue;
+
+				}
+
+			}
 			const pSak = 0.75 * smoothstep( W + 2, W + 5, d ) * ( 1 - smoothstep( W + 22, W + 48, d ) );
 			const pCed = 0.3 * smoothstep( W + 14, W + 40, d ) * ( 1 - smoothstep( 600, 900, d ) );
 			const r = rng();
@@ -206,6 +222,7 @@ export class Terrain {
 			// keep sakura off steep cut faces
 			const slope = Math.abs( heightAt( x + 2, z ) - y ) + Math.abs( heightAt( x, z + 2 ) - y );
 			if ( slope > 3.2 ) continue;
+			this.treePoints.push( x, z );
 			trees.push( { type, x, y: y - 0.15, z, s: type === 'sakura' ? 0.8 + rng() * 0.6 : 0.8 + rng() * 0.7, rot: rng() * Math.PI * 2, c: ( rng() * 4 ) | 0, near: d < W + 30 } );
 
 		}

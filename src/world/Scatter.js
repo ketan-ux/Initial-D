@@ -98,11 +98,13 @@ export function buildScatter( track, field, sides ) {
 			for ( const side of [ 1, - 1 ] ) {
 
 				const wall = side > 0 ? sides.wallL[ i ] : sides.wallR[ i ];
+				// nothing but petals inside the summit / cooldown lots
+				const inLot = ( side > 0 ? track.wallL[ i ] : track.wallR[ i ] ) > W + 0.5;
 				const lx = track.lx[ i ] * side, lz = track.lz[ i ] * side;
 				const along = ( rng() - 0.5 ) * 2;
 				const ax = track.fx[ i ] * along, az = track.fz[ i ] * along;
 				// rubble: at the foot of a cutting, or tumbled over the shoulder
-				const nRock = wall ? ( rng() < 0.55 ? 1 + Math.floor( rng() * 3 ) : 0 ) : ( rng() < 0.35 ? 1 : 0 );
+				const nRock = inLot ? 0 : wall ? ( rng() < 0.55 ? 1 + Math.floor( rng() * 3 ) : 0 ) : ( rng() < 0.35 ? 1 : 0 );
 				for ( let k = 0; k < nRock; k ++ ) {
 
 					const d = wall ? W - 0.15 - rng() * 0.25 : W + 0.4 + rng() * 6;
@@ -117,7 +119,7 @@ export function buildScatter( track, field, sides ) {
 
 				}
 
-				if ( ! wall ) {
+				if ( ! wall && ! inLot ) {
 
 					const nTuft = 2 + Math.floor( rng() * 4 );
 					for ( let k = 0; k < nTuft; k ++ ) {
