@@ -326,8 +326,10 @@ export class Terrain {
 		for ( const k of order ) {
 
 			const t = trees[ k ];
-			if ( lodLevel === 1 && t.type === 'cedar' && ( k % 3 ) ) continue;
-			if ( lodLevel === 1 && t.type === 'sakura' && ( k % 2 ) ) continue;
+			// far chunks thin the forest out, except in photoreal (every tree
+			// stays: a thinned slope reads as scattered poles)
+			if ( lodLevel === 1 && ! photo && t.type === 'cedar' && ( k % 3 ) ) continue;
+			if ( lodLevel === 1 && ! photo && t.type === 'sakura' && ( k % 2 ) ) continue;
 			q.setFromAxisAngle( up, t.rot );
 			p.set( t.x, t.y, t.z );
 			s.setScalar( t.s * ( lodLevel === 1 && ! photo ? 1.15 : 1 ) );

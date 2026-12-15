@@ -101,7 +101,7 @@ export class CarModel {
 		this.livery = paintLivery( this.spec, index );
 		this.bodyMaterial.map = this.livery;
 		this.bodyMaterial.needsUpdate = true;
-		if ( this.shellMaterial?.userData.liveryNode ) this.shellMaterial.userData.liveryNode.value = this.livery;
+		for ( const m of [ this.shellMaterial, this.podMaterial ] ) if ( m?.userData.liveryNode ) m.userData.liveryNode.value = this.livery;
 		syncToonTwin( this.bodyMaterial ); // VR lite twin, if any
 		old?.dispose();
 
@@ -749,9 +749,21 @@ export class CarModel {
 		};
 
 		void sec;
-		const hingeY = hoodY( pu.f + pu.d ) + 0.004;
+		// seat the closed pods on the real (SDF) hood: ray down onto the shell
+		// for the height, the fore-aft slope (chord rear -> front edge) and the
+		// cross-car crown (roll, baked into each pod), loft keys as fallback
+		const down = new THREE.Vector3( 0, - 1, 0 ), o = new THREE.Vector3();
+		const surf = ( x, f ) => {
+
+			const hit = this.shell?.raycast( o.set( x, 2.5, this.zOf( f ) ), down, 3 );
+			return hit ? hit.point.y : hoodY( f );
+
+		};
+		const fMid = pu.f + pu.d / 2;
+		const hingeY = surf( pu.x, pu.f + pu.d ) + 0.003;
 		const hingeZ = this.zOf( pu.f + pu.d );
-		this.popupClosed = Math.atan2( hoodY( pu.f ) - hoodY( pu.f + pu.d ), pu.d ); // follow hood slope
+		this.popupClosed = Math.atan2( surf( pu.x, pu.f ) - surf( pu.x, pu.f + pu.d ), pu.d ); // follow hood slope
+		const rollOf = ( x ) => Math.atan2( surf( x + pu.w / 2, fMid ) - surf( x - pu.w / 2, fMid ), pu.w );
 		this.popups = new THREE.Group();
 		this.popups.position.set( 0, hingeY, hingeZ );
 		this.chassis.add( this.popups );
@@ -762,9 +774,12 @@ export class CarModel {
 		for ( const s of [ 1, - 1 ] ) {
 
 			const x = s * pu.x;
+			// pod frame: on the hinge line at x, rolled to the hood crown
+			const pod = new THREE.Matrix4().makeTranslation( x, 0, 0 ).multiply( new THREE.Matrix4().makeRotationZ( rollOf( x ) ) );
+			const at = ( y ) => pod.clone().multiply( new THREE.Matrix4().makeTranslation( 0, y, pu.d / 2 ) );
 			// housing (rounded box hinged at its rear-top edge, local +z forward)
 			const housing = new RoundedBoxGeometry( pu.w, h, pu.d, 3, 0.014 );
-			const mm = new THREE.Matrix4().makeTranslation( x, - h / 2, pu.d / 2 );
+			const mm = at( - h / 2 );
 			// top face samples the livery top band at the hood position
 			lidB.addGeometry( housing, mm, {
 				uvRemap: ( u, v ) => [ ( pu.f + ( 1 - v ) * pu.d ) / spec.length, TOP_V0 + ( ( x + 1 ) / 2 ) * ( TOP_V1 - TOP_V0 ) ]
@@ -772,22 +787,39 @@ export class CarModel {
 			// lamp face on the underside (forward once the pod stands up): matte
 			// black bezel, a bright chrome reflector rim, then a domed
 			// rounded-rectangle sealed-beam lens with prism flutes
-			const face = new THREE.Matrix4().makeTranslation( x, - h - 0.002, pu.d / 2 );
+			const face = at( - h - 0.002 );
 			lensB.setColor( 0x0b0b0d ).setGlow( 0 );
 			lensB.addGeometry( new RoundedBoxGeometry( pu.w * 0.95, 0.006, pu.d * 0.9, 2, 0.003 ), face );
 			lensB.setColor( 0xb8bcc4 ).setGlow( 0 );
-			lensB.addGeometry( popupLensGeometry( pu.w * 0.86, pu.d * 0.78, 0 ), new THREE.Matrix4().makeTranslation( x, - h - 0.0055, pu.d / 2 ) );
+			lensB.addGeometry( popupLensGeometry( pu.w * 0.86, pu.d * 0.78, 0 ), at( - h - 0.0055 ) );
 			// glow is the light-type id (4 = headlamp); brightness rides on colour
 			lensB.setGlow( 4 );
 			const lensCol = new THREE.Color( 0xfff1da ), shaded = new THREE.Color();
-			lensB.addGeometry( lensGeo, new THREE.Matrix4().makeTranslation( x, - h - 0.0065, pu.d / 2 ), {
+			lensB.addGeometry( lensGeo, at( - h - 0.0065 ), {
 				colorFn: ( v, i ) => shaded.copy( lensCol ).multiplyScalar( lensGeo.attributes.shade.getX( i ) )
 			} );
 			lensB.setColor( 0x0b0b0d ).setGlow( 0 );
 
 		}
 
-		const lid = new THREE.Mesh( lidB.build(), this.bodyMaterial );
+		// lids paint with the shell's projected livery, sampled where each
+		// vertex sits on the hood when the pods are closed, so a closed pod is
+		// indistinguishable from the bonnet around it (and the paint stays on
+		// the lid as it flips up)
+		const lidGeo = lidB.build();
+		const closed = new THREE.Matrix4().compose( new THREE.Vector3( 0, hingeY, hingeZ ),
+			new THREE.Quaternion().setFromAxisAngle( new THREE.Vector3( 1, 0, 0 ), - this.popupClosed ), new THREE.Vector3( 1, 1, 1 ) );
+		const lp = lidGeo.attributes.position;
+		const sp = new Float32Array( lp.count * 3 ), tv = new THREE.Vector3();
+		for ( let i = 0; i < lp.count; i ++ ) tv.fromBufferAttribute( lp, i ).applyMatrix4( closed ).toArray( sp, i * 3 );
+		lidGeo.setAttribute( 'shellPos', new THREE.BufferAttribute( sp, 3 ) );
+		this.podMaterial = shellMaterial( {
+			livery: this.livery, sectionTex: this.shell.sectionTex, spec, midF: this.midF,
+			// top-view paint everywhere: the lids' rounded edges must not pick
+			// up the fender-side colour where they meet the crowned hood
+			posNode: attribute( 'shellPos', 'vec3' ), nrmNode: vec3( 0, 1, 0 )
+		}, { photo: STYLE.photoreal, toon: toonMaterial } );
+		const lid = new THREE.Mesh( lidGeo, this.podMaterial );
 		const lens = new THREE.Mesh( lensB.build(), this.lightMaterial );
 		this.popups.add( lid, lens );
 		// headlight anchors for spotlights (in pod space)

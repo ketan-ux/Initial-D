@@ -93,10 +93,13 @@ function sakura( seed, hi ) {
 
 	}
 
-	// blossom crown
+	// blossom crown: clusters on the limb ends and twigs, plus a filled
+	// interior (points pulled toward the crown centre) so a tree in full
+	// bloom reads as a dense cloud rather than a ring of sprigs
 	const crown = fork.clone().add( new THREE.Vector3( 0, 1.7, 0 ) );
-	const nCards = hi ? 70 : 24;
-	const size = hi ? 1.45 : 2.3;
+	for ( let k = 0, n0 = anchors.length; k < n0; k ++ ) anchors.push( anchors[ k ].clone().lerp( crown, 0.35 + r() * 0.3 ) );
+	const nCards = hi ? 125 : 44;
+	const size = hi ? 1.65 : 2.5;
 	const a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
 	for ( let k = 0; k < nCards; k ++ ) {
 
@@ -175,12 +178,14 @@ function cedar( seed, hi ) {
 			const droop = len * ( 0.3 + r() * 0.25 ) * ( 1 - t * 0.5 );
 			const base = trunk.clone().addScaledVector( out, 0.08 ).add( new THREE.Vector3( 0, 0.25, 0 ) );
 			const tip = base.clone().addScaledVector( out, len ).add( new THREE.Vector3( 0, - droop, 0 ) );
-			const w = 0.9 + len * 0.55;
+			const w = ( 0.9 + len * 0.55 ) * ( hi ? 1 : 1.25 );
 			const nn = out.clone().multiplyScalar( 0.6 ).add( new THREE.Vector3( 0, 0.5, 0 ) ).normalize();
 			// lower, inner tiers are shaded by the crown above them
 			const tone = ( 0.72 + r() * 0.25 ) * ( 0.8 + t * 0.25 );
 			cards.setColor( new THREE.Color().setRGB( tone * 0.92, tone, tone * 0.95 ) );
-			spray( base, tip, w, nn, 0.3 + t * 0.5, hi );
+			// always crossed: a lone near-horizontal card is edge-on from the
+			// road and the tree reads as a bare pole
+			spray( base, tip, w, nn, 0.3 + t * 0.5, true );
 
 		}
 

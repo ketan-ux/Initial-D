@@ -207,11 +207,14 @@ import {
 } from 'three/tsl';
 import { SIDE_Y0, SIDE_Y1, TOP_V0, TOP_V1 } from './liveries.js';
 
-export function shellColorNodes( { livery, sectionTex, spec, midF } ) {
+// posNode / nrmNode: chassis-space position and normal to project with
+// (defaults: the mesh's own local frame). The pop-up lids pass their closed-
+// pose chassis position so their paint matches the hood around them.
+export function shellColorNodes( { livery, sectionTex, spec, midF, posNode = null, nrmNode = null } ) {
 
 	const L = spec.length;
 	const uMid = uniform( midF ), uL = uniform( L );
-	const p = positionLocal, n = normalLocal;
+	const p = posNode ?? positionLocal, n = nrmNode ?? normalLocal;
 	const f = uMid.sub( p.z );
 	const fu = f.div( uL );
 	const vLocal = tclamp( p.y.sub( SIDE_Y0 ).div( SIDE_Y1 - SIDE_Y0 ), 0, 1 );
