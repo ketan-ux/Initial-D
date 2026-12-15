@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { colorSpace } from '../render/textures.js';
 
 // Livery atlas layout (1024 x 1024 canvas, texture v is flipped vs canvas y):
 //   v 0.75..1.00 : LEFT side view   (car front on the left)
@@ -78,7 +79,7 @@ export function paintLivery( spec, index ) {
 	}
 
 	const tex = new THREE.CanvasTexture( c );
-	tex.colorSpace = THREE.NoColorSpace;
+	tex.colorSpace = colorSpace();
 	tex.anisotropy = 8;
 	tex.needsUpdate = true;
 	return tex;

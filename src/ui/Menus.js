@@ -620,6 +620,7 @@ export class Menus {
 		const presetOpts = [ [ 'auto', 'Auto-detect' ], ...Object.entries( PRESETS ).map( ( [ k, v ] ) => [ k, v.name ] ) ];
 		const schema = {
 			gfx: [
+				[ 'select', 'artStyle', 'Graphics style', [ [ 'auto', 'Auto (photoreal on High)' ], [ 'photoreal', 'Photoreal' ], [ 'anime', 'Anime (cel-shaded, ink outlines)' ] ], 'Applies after reloading' ],
 				[ 'select', 'preset', 'Quality preset', presetOpts, 'Applies after reloading the mountain' ],
 				[ 'range', 'resolutionScale', 'Resolution scale', [ 0.5, 1.5, 0.05 ] ],
 				[ 'check', 'adaptiveResolution', 'Adaptive resolution (keeps frame rate)' ],

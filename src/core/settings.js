@@ -5,6 +5,7 @@ import { bus } from './events.js';
 // control & freedom without forcing decisions up-front).
 const DEFAULTS = {
 	preset: 'auto', // auto | low | quest | high
+	artStyle: 'auto', // auto | photoreal | anime (auto: photoreal on High)
 	resolutionScale: 1, // multiplier on the preset's pixel ratio
 	adaptiveResolution: true,
 	camera: 'cockpit', // cockpit | chase

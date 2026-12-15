@@ -1,5 +1,9 @@
 import * as THREE from 'three/webgpu';
 import { mulberry32 } from '../core/math.js';
+import { STYLE } from './style.js';
+
+// colour textures: sRGB under the photoreal (colour-managed) pipeline
+export const colorSpace = () => ( STYLE.photoreal ? THREE.SRGBColorSpace : THREE.NoColorSpace );
 
 // Hand-painted style textures generated on a 2D canvas at load time: no
 // network fetches, tiny download, and every device gets identical art.
@@ -15,7 +19,7 @@ function canvas( w, h ) {
 function finish( c, opts = {} ) {
 
 	const t = new THREE.CanvasTexture( c );
-	t.colorSpace = THREE.NoColorSpace; // display-referred pipeline
+	t.colorSpace = colorSpace(); // display-referred in anime, sRGB in photoreal
 	t.anisotropy = opts.anisotropy ?? 4;
 	t.wrapS = opts.wrapS ?? THREE.ClampToEdgeWrapping;
 	t.wrapT = opts.wrapT ?? THREE.ClampToEdgeWrapping;
@@ -366,7 +370,7 @@ export { canvas as makeCanvas, finish as canvasToTexture };
 export function liveCanvasTexture( canvas ) {
 
 	const t = new THREE.CanvasTexture( canvas );
-	t.colorSpace = THREE.NoColorSpace;
+	t.colorSpace = colorSpace();
 	t.generateMipmaps = false;
 	t.minFilter = THREE.LinearFilter;
 	return t;

@@ -1,8 +1,10 @@
 import * as THREE from 'three/webgpu';
 import {
 	uniform, attribute, vec3, vec4, float, sin, cos, mod, dot, length, cross, smoothstep, max,
-	positionLocal, texture, uv, mix
+	positionLocal, texture, uv, mix, transformNormalToView, normalWorld
 } from 'three/tsl';
+import { STYLE } from '../render/style.js';
+import { petalSprite, SUN_DIR, SUN_COLOR } from '../render/photoreal.js';
 import { uTime } from '../render/toon.js';
 import { createPetalTexture } from '../render/textures.js';
 
@@ -84,12 +86,33 @@ export class Petals {
 		const rx = vec3( ry.x, ry.y.mul( cb ).sub( ry.z.mul( sb ) ), ry.y.mul( sb ).add( ry.z.mul( cb ) ) );
 		const scale = seed.x.mul( 0.6 ).add( 0.7 );
 
-		const tex = createPetalTexture();
-		const mat = new THREE.MeshBasicNodeMaterial( { side: THREE.DoubleSide, alphaTest: 0.5, transparent: false } );
-		mat.positionNode = p.add( rx.mul( scale ) );
-		const col = texture( tex, uv() );
-		const shade = seed.y.mul( 0.25 ).add( 0.85 );
-		mat.colorNode = vec4( col.rgb.mul( shade ).mul( vec3( 1.0, 0.92, 0.97 ) ), col.a );
+		let mat;
+		if ( STYLE.photoreal ) {
+
+			// lit petal: sprite with a notch, normal follows the tumble, and a
+			// translucent glow when it turns edge-on against the low sun
+			const tex = petalSprite();
+			mat = new THREE.MeshStandardNodeMaterial( { side: THREE.DoubleSide, alphaTest: 0.5, roughness: 0.55 } );
+			mat.positionNode = p.add( rx.mul( scale ) );
+			const col = texture( tex, uv() );
+			mat.colorNode = vec4( col.rgb.mul( seed.y.mul( 0.15 ).add( 0.92 ) ), col.a );
+			const nz = vec3( sa, float( 0 ), ca );
+			const nr = vec3( nz.x, nz.y.mul( cb ).sub( nz.z.mul( sb ) ), nz.y.mul( sb ).add( nz.z.mul( cb ) ) );
+			mat.normalNode = transformNormalToView( nr );
+			const back = normalWorld.dot( vec3( SUN_DIR.x, SUN_DIR.y, SUN_DIR.z ) ).abs().oneMinus();
+			mat.emissiveNode = col.rgb.mul( back.mul( 0.35 ) ).mul( vec3( SUN_COLOR.r, SUN_COLOR.g, SUN_COLOR.b ) );
+
+		} else {
+
+			const tex = createPetalTexture();
+			mat = new THREE.MeshBasicNodeMaterial( { side: THREE.DoubleSide, alphaTest: 0.5, transparent: false } );
+			mat.positionNode = p.add( rx.mul( scale ) );
+			const col = texture( tex, uv() );
+			const shade = seed.y.mul( 0.25 ).add( 0.85 );
+			mat.colorNode = vec4( col.rgb.mul( shade ).mul( vec3( 1.0, 0.92, 0.97 ) ), col.a );
+
+		}
+
 		mat.fog = true;
 		this.material = mat;
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { RenderSystem } from './renderer.js';
 import { applyPreset, quality, isMobile } from './quality.js';
+import { resolveStyle } from '../render/style.js';
 import { settings, setSetting, progress } from './settings.js';
 import { bus } from './events.js';
 import { clamp, damp, lerp, wrapAngle } from './math.js';
@@ -81,6 +82,8 @@ export class Game {
 			else q[ key ] = v;
 
 		}
+
+		resolveStyle( q, this.params ); // photoreal raises shadows / post / detail
 
 		this.quality = q;
 		// canvas-painted liveries, posters and signs use these faces; canvas text
@@ -720,7 +723,7 @@ export class Game {
 		const on = this.xrSession.presenting, q = this.quality, L = VR_LEVELS[ this.vrLevel ];
 		this.camera.far = on ? L.far : q.drawDistance;
 		this.camera.updateProjectionMatrix();
-		if ( this.scene.fog ) this.scene.fog.density = on ? L.fog : 0.0021 * q.fogDensity;
+		if ( this.scene.fog ) this.scene.fog.density = on ? L.fog : this.world.baseFog;
 		this.world.terrain.setLodDistance( on ? L.lod : 300, ! on );
 		this.world.terrain.setTreeDensity( on ? L.near : 1, on ? L.farTrees : 1 );
 		this.mist.mesh.visible = on;
@@ -1240,9 +1243,9 @@ export class Game {
 		}
 
 		if ( key === 'transmission' && this.race ) this.race.player.physics.autoShift = settings.transmission === 'auto';
-		if ( key === 'preset' ) {
+		if ( key === 'preset' || key === 'artStyle' ) {
 
-			this.menus.confirm( 'Reload now to apply the new quality preset?', () => location.reload() );
+			this.menus.confirm( key === 'artStyle' ? 'Reload now to switch the graphics style?' : 'Reload now to apply the new quality preset?', () => location.reload() );
 
 		}
 

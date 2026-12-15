@@ -1,19 +1,31 @@
 import * as THREE from 'three/webgpu';
 import { GeoBuilder } from '../render/GeoBuilder.js';
 import { mulberry32, smoothstep, clamp, lerp } from '../core/math.js';
+import { STYLE } from '../render/style.js';
+import { makePhotoTreeTemplates, addPhotoTree } from './PhotoTrees.js';
+import { barkMaterial, foliageMaterial, blossomAtlas, needleAtlas } from '../render/photoreal.js';
 
 // Chunked mountain terrain with merged foliage. Each chunk is a THREE.LOD
 // with two levels; terrain + trees share one vertex-coloured toon material,
 // so each visible chunk costs exactly one draw call.
 
 const C = ( hex ) => new THREE.Color( hex );
-const PAL = {
+const PAL_ANIME = {
 	grass: C( 0x3a6a5e ), grassDark: C( 0x284d47 ), moss: C( 0x4f7d57 ),
 	rock: C( 0x6f6283 ), dirt: C( 0x5d4a56 ), petals: C( 0xf2b3cf ),
 	snow: C( 0xd9d4f0 ), peakRock: C( 0x5a4c78 ),
 	trunk: C( 0x4a3238 ), sakura: [ C( 0xffb8d6 ), C( 0xff9cc6 ), C( 0xffd3e6 ), C( 0xf7a1c8 ) ],
 	cedar: [ C( 0x1f4743 ), C( 0x24524b ), C( 0x1a3d3c ) ]
 };
+// photoreal: natural albedos (multiplied by tiling detail textures)
+const PAL_PHOTO = {
+	grass: C( 0x5f7136 ), grassDark: C( 0x46552a ), moss: C( 0x56683a ),
+	rock: C( 0x7d776e ), dirt: C( 0x705a44 ), petals: C( 0xe9bccb ),
+	snow: C( 0xe4e8ee ), peakRock: C( 0x6c6760 ),
+	trunk: C( 0x3a2c26 ), sakura: [ C( 0xffffff ), C( 0xfff4f6 ), C( 0xffeef3 ), C( 0xfbe9ee ) ],
+	cedar: [ C( 0xffffff ), C( 0xe8f0e4 ), C( 0xdfe8dc ) ]
+};
+let PAL = PAL_ANIME;
 
 export class Terrain {
 
@@ -34,6 +46,16 @@ export class Terrain {
 		this.onProgress = onProgress;
 		this.rng = mulberry32( 1986 );
 		this.treeGeos = makeTreeGeos();
+		PAL = STYLE.photoreal ? PAL_PHOTO : PAL_ANIME;
+		if ( STYLE.photoreal ) {
+
+			// real trees: bark tubes + alpha-tested blossom / needle cards
+			this.photoTrees = makePhotoTreeTemplates();
+			this.barkMat = barkMaterial();
+			this.blossomMat = foliageMaterial( blossomAtlas() );
+			this.needleMat = foliageMaterial( needleAtlas(), { translucency: 0.25, roughness: 0.85 } );
+
+		}
 
 	}
 
@@ -266,6 +288,13 @@ export class Terrain {
 		const order = trees.map( ( t, k ) => k ).sort( ( a, c ) =>
 			( trees[ c ].near - trees[ a ].near ) || ( hash( a ) - hash( c ) ) );
 		const treeEnds = [], treeNear = [], ground = b.idx.length;
+		const photo = this.photoTrees;
+		const PB = photo && {
+			blossom: { bark: new GeoBuilder( { color: true, sway: true } ), cards: new GeoBuilder( { color: true, sway: true } ) },
+			cedar: { cards: new GeoBuilder( { color: true, sway: true } ) }
+		};
+		if ( PB ) PB.cedar.bark = PB.blossom.bark; // one bark mesh for both species
+		const tint = new THREE.Color();
 		for ( const k of order ) {
 
 			const t = trees[ k ];
@@ -273,8 +302,19 @@ export class Terrain {
 			if ( lodLevel === 1 && t.type === 'sakura' && ( k % 2 ) ) continue;
 			q.setFromAxisAngle( up, t.rot );
 			p.set( t.x, t.y, t.z );
-			s.setScalar( t.s * ( lodLevel === 1 ? 1.15 : 1 ) );
+			s.setScalar( t.s * ( lodLevel === 1 && ! photo ? 1.15 : 1 ) );
 			m.compose( p, q, s );
+			if ( photo ) {
+
+				const kind = t.type === 'sakura' ? 'sakura' : 'cedar';
+				const set = photo[ kind ][ lodLevel ];
+				tint.copy( PAL.sakura[ t.c ] );
+				if ( kind === 'cedar' ) tint.copy( PAL.cedar[ t.c % 3 ] );
+				addPhotoTree( kind === 'sakura' ? PB.blossom : PB.cedar, set[ k % set.length ], m, tint );
+				continue;
+
+			}
+
 			if ( t.type === 'sakura' ) {
 
 				const set = lodLevel === 0 ? g.sakuraHi : g.sakuraLo;
@@ -313,7 +353,24 @@ export class Terrain {
 		mesh.receiveShadow = this.quality.shadows === 'csm';
 		mesh.matrixAutoUpdate = false;
 		mesh.updateMatrix();
-		return mesh;
+		if ( ! photo ) return mesh;
+		// photoreal chunk: ground + bark + blossom cards + needle cards
+		const grp = new THREE.Group();
+		grp.matrixAutoUpdate = false;
+		mesh.matrixAutoUpdate = true;
+		mesh.position.set( 0, 0, 0 );
+		grp.add( mesh );
+		for ( const [ B, mat ] of [ [ PB.blossom.bark, this.barkMat ], [ PB.blossom.cards, this.blossomMat ], [ PB.cedar.cards, this.needleMat ] ] ) {
+
+			if ( B.empty ) continue;
+			const tm = new THREE.Mesh( B.build(), mat );
+			tm.castShadow = lodLevel === 0;
+			tm.receiveShadow = true;
+			grp.add( tm );
+
+		}
+
+		return grp;
 
 	}
 

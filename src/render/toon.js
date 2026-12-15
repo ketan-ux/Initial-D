@@ -5,6 +5,8 @@ import {
 	vertexColor
 } from 'three/tsl';
 import { quality } from '../core/quality.js';
+import { STYLE } from './style.js';
+import { pbrMaterial } from './photoreal.js';
 
 // ---------------------------------------------------------------------------
 // Anime / cel-shaded material system.
@@ -74,6 +76,15 @@ function unlitToonLight() {
 export function toonMaterial( opts = {} ) {
 
 	const unlit = opts.unlit ?? quality.toon === 'unlit';
+	if ( STYLE.photoreal && ! unlit ) {
+
+		// photoreal art style: the same call sites get physically based materials
+		const pm = pbrMaterial( opts );
+		pm.userData.toonOpts = opts;
+		return pm;
+
+	}
+
 	const rimStrength = opts.rim ?? 0.45;
 	let mat;
 

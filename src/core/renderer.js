@@ -4,6 +4,8 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { clamp } from './math.js';
+import { STYLE } from '../render/style.js';
+import { buildPhotoPipeline, bakeEnvironment } from '../render/photoreal.js';
 
 /**
  * Rendering backbone.
@@ -30,7 +32,7 @@ export class RenderSystem {
 		this.quality = quality;
 		this.pipeline = null;
 		this.uChroma = uniform( 0 );
-		this.uBloom = uniform( 0.55 );
+		this.uBloom = uniform( STYLE.photoreal ? 0.22 : 0.55 );
 		this.dynamicScale = 1;
 		this.userScale = 1;
 		this._frameTimes = [];
@@ -40,7 +42,9 @@ export class RenderSystem {
 
 	async init( container ) {
 
-		THREE.ColorManagement.enabled = false;
+		// anime: display-referred (no colour conversion pass); photoreal: linear
+		// lighting, tone mapped and sRGB-encoded at the end of the post stack
+		THREE.ColorManagement.enabled = STYLE.photoreal;
 		const q = this.quality;
 		const params = new URLSearchParams( location.search );
 		const useWebGPU = params.get( 'backend' ) === 'webgpu' && 'gpu' in navigator;
@@ -57,8 +61,9 @@ export class RenderSystem {
 			stencil: false
 		} );
 		await renderer.init();
-		renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-		renderer.toneMapping = THREE.NoToneMapping;
+		renderer.outputColorSpace = STYLE.photoreal ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+		renderer.toneMapping = STYLE.photoreal ? THREE.AgXToneMapping : THREE.NoToneMapping;
+		renderer.toneMappingExposure = 0.72;
 		renderer.setClearColor( 0x241a3a, 1 );
 		renderer.shadowMap.enabled = q.shadows === 'csm' || q.shadows === 'headlight';
 		renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -119,13 +124,15 @@ export class RenderSystem {
 			moon.shadow.camera.far = 900;
 			moon.shadow.bias = - 0.0004;
 			moon.shadow.normalBias = 0.02;
-			const csm = new CSMShadowNode( moon, { cascades: 3, maxFar: 220, mode: 'practical', lightMargin: 120 } );
+			const csm = new CSMShadowNode( moon, { cascades: STYLE.photoreal ? 4 : 3, maxFar: STYLE.photoreal ? 320 : 220, mode: 'practical', lightMargin: 120 } );
 			csm.fade = true;
 			moon.shadow.shadowNode = csm;
 			this.csm = csm;
 
 		}
 
+		// photoreal: the physical sky also lights the scene and fills reflections
+		if ( STYLE.photoreal && scene.userData.sky?.isSkyMesh ) scene.environment = bakeEnvironment( this.renderer, scene.userData.sky );
 		this.buildPipeline();
 
 	}
@@ -136,6 +143,13 @@ export class RenderSystem {
 		this.pipeline?.dispose?.();
 		this.pipeline = null;
 		if ( ! q.post ) return;
+		if ( STYLE.photoreal ) {
+
+			this.pipeline = buildPhotoPipeline( this.renderer, this.scene, this.camera, { uBloom: this.uBloom } );
+			return;
+
+		}
+
 		const scenePass = pass( this.scene, this.camera );
 		const color = scenePass.getTextureNode( 'output' );
 		let out = color;
