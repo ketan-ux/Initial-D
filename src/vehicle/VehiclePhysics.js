@@ -58,6 +58,7 @@ export class VehiclePhysics {
 		this.lateral = this.proj.lateral;
 		this.inGutter = [ false, false, false, false ];
 		this.gutterHook = 0;
+		this.surfaceGrip = 1; // weather: wet asphalt grips less
 		this.wallContact = 0;
 		this.wallImpact = 0;
 		this.scrape = 0;
@@ -209,7 +210,7 @@ export class VehiclePhysics {
 			// circle (Ackermann angle for R = v^2 / mu g) plus peak slip (~0.15
 			// rad). More lock than that only scrubs speed (understeer).
 			const v2 = Math.max( speed * speed, 1 );
-			const peakLock = Math.atan( spec.wheelbase * spec.grip * G / v2 ) + 0.09;
+			const peakLock = Math.atan( spec.wheelbase * spec.grip * this.surfaceGrip * G / v2 ) + 0.09;
 			lock = Math.min( lock, peakLock );
 			steerTarget = clamp( c.steer, - 1, 1 ) * lock;
 
@@ -235,7 +236,7 @@ export class VehiclePhysics {
 		const dFz = m * this.axS * h / L;
 		const FzF = Math.max( 400, m * G * this.b / L - dFz );
 		const FzR = Math.max( 400, m * G * this.a / L + dFz );
-		const mu = spec.grip * ( 1 + this.gutterHook * 0.32 );
+		const mu = spec.grip * this.surfaceGrip * ( 1 + this.gutterHook * 0.32 );
 
 		// --- engine & drivetrain ---------------------------------------------
 		this.shiftTimer = Math.max( 0, this.shiftTimer - dt );

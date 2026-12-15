@@ -3,7 +3,7 @@ import {
 	pass, mrt, output, normalView, packNormalToRGB, unpackRGBToNormal, metalness, roughness, velocity,
 	sample, vec2, vec3, vec4, float, uniform, texture, uv, positionWorld, normalWorld, attribute, vertexColor,
 	mix, step, smoothstep, select, triplanarTexture, bumpMap, normalMap, positionLocal, sin, max, min,
-	blendColor, materialColor, normalLocal
+	blendColor, materialColor, normalLocal, dFdx, dFdy, log2
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
@@ -28,6 +28,7 @@ export const HAZE_COLOR = new THREE.Color().setRGB( 0.34, 0.3, 0.29 ); // aerial
 export const uWet = uniform( 0 ); // surface wetness 0..1
 export const uPuddles = uniform( 0 ); // standing water 0..1
 export const uSnowCover = uniform( 0 );
+export const uSunLight = uniform( 1 ); // direct sun strength (weather): scales the backlit glow
 
 // ---------------------------------------------------------------- noise ----
 
@@ -489,44 +490,76 @@ export function needleAtlas() {
 
 	return once( 'needles', () => {
 
+		// Sugi (Japanese cedar) spray: a main stem carrying dense rope-like
+		// branchlets clad in short awl needles, so the card reads as a solid,
+		// clumpy mass from a distance (thin lone needles vanish in the mips).
 		const S = 512;
 		const c = document.createElement( 'canvas' );
 		c.width = c.height = S;
 		const ctx = c.getContext( '2d' );
 		const r = rng( 21 );
 		ctx.lineCap = 'round';
-		const spray = ( x, y, a, len, depth ) => {
+		const green = ( k ) => {
+
+			const g = 46 + r() * 26 + k * 30;
+			return `rgb(${ 20 + k * 14 + r() * 6 },${ g },${ 40 + k * 15 + r() * 8 })`;
+
+		};
+
+		// one rope: a dark core stroke, then layers of needle ticks around it
+		const rope = ( x, y, a, len, w ) => {
 
 			const x2 = x + Math.cos( a ) * len, y2 = y + Math.sin( a ) * len;
-			ctx.strokeStyle = 'rgb(60,45,30)';
-			ctx.lineWidth = 2.5 * ( depth + 1 ) * 0.5;
+			ctx.strokeStyle = 'rgb(20,40,30)';
+			ctx.lineWidth = w * 0.9;
 			ctx.beginPath(); ctx.moveTo( x, y ); ctx.lineTo( x2, y2 ); ctx.stroke();
-			const steps = Math.floor( len / 3 );
+			const steps = Math.max( 2, Math.floor( len / 1.6 ) );
 			for ( let k = 0; k < steps; k ++ ) {
 
 				const t = k / steps, px = x + ( x2 - x ) * t, py = y + ( y2 - y ) * t;
+				const taper = 1 - t * 0.45;
 				for ( const side of [ - 1, 1 ] ) {
 
-					const na = a + side * ( 0.6 + r() * 0.4 ), nl = 7 + r() * 6;
-					const g = 70 + r() * 45, light = t > 0.75 ? 35 : 0;
-					ctx.strokeStyle = `rgb(${ 28 + light },${ g + light },${ 52 + light * 0.5 })`;
-					ctx.lineWidth = 1.6;
+					const na = a + side * ( 0.5 + r() * 0.7 ), nl = w * ( 0.7 + r() * 0.5 ) * taper;
+					// shade: underside dark, top side and tips lighter (new growth)
+					ctx.strokeStyle = green( ( side < 0 ? 0.2 : 0.7 ) + ( t > 0.8 ? 0.6 : 0 ) );
+					ctx.lineWidth = 2.2;
 					ctx.beginPath(); ctx.moveTo( px, py ); ctx.lineTo( px + Math.cos( na ) * nl, py + Math.sin( na ) * nl ); ctx.stroke();
 
 				}
 
 			}
 
-			if ( depth > 0 ) for ( let k = 0; k < 4; k ++ ) {
+		};
 
-				const t = 0.25 + k * 0.18;
-				spray( x + ( x2 - x ) * t, y + ( y2 - y ) * t, a + ( k % 2 ? 1 : - 1 ) * ( 0.5 + r() * 0.4 ), len * 0.45, depth - 1 );
+		// main stem, top centre (card base) down to the tip, branchlets fanning
+		// out wider toward the tip to fill the trapezoid card
+		const x0 = S * 0.5, y0 = S * 0.03, L = S * 0.92;
+		ctx.strokeStyle = 'rgb(70,50,35)';
+		ctx.lineWidth = 5;
+		ctx.beginPath(); ctx.moveTo( x0, y0 ); ctx.lineTo( x0, y0 + L ); ctx.stroke();
+		for ( let y = y0 + 10; y < y0 + L - 10; y += 9 ) {
+
+			const t = ( y - y0 ) / L;
+			for ( const side of [ - 1, 1 ] ) {
+
+				const a = Math.PI / 2 - side * ( 0.75 + r() * 0.45 );
+				const len = ( 40 + t * 150 ) * ( 0.75 + r() * 0.5 );
+				const w = 9 + r() * 4;
+				rope( x0 + ( r() - 0.5 ) * 4, y, a, len, w );
+				// a forked sub-branchlet halfway out
+				if ( r() < 0.7 ) {
+
+					const f = 0.35 + r() * 0.3;
+					rope( x0 + Math.cos( a ) * len * f, y + Math.sin( a ) * len * f, a + side * ( 0.4 + r() * 0.3 ), len * 0.45, w * 0.85 );
+
+				}
 
 			}
 
-		};
+		}
 
-		spray( S * 0.5, S * 0.05, Math.PI / 2 + 0.05, S * 0.86, 2 );
+		rope( x0, y0 + L * 0.7, Math.PI / 2, L * 0.28, 12 );
 		return canvasTex( c, { repeat: false } );
 
 	} );
@@ -780,7 +813,14 @@ export function foliageMaterial( atlas, { sun = SUN_DIR, translucency = 0.55, ro
 	} );
 	const toSun = vec3( sun.x, sun.y, sun.z );
 	const back = max( float( 0 ), normalWorld.dot( toSun ).negate() ).mul( translucency );
-	mat.emissiveNode = texture( atlas, uv() ).rgb.mul( vertexColor().rgb ).mul( back ).mul( vec3( SUN_COLOR.r, SUN_COLOR.g, SUN_COLOR.b ) ).mul( 0.6 );
+	mat.emissiveNode = texture( atlas, uv() ).rgb.mul( vertexColor().rgb ).mul( back ).mul( vec3( SUN_COLOR.r, SUN_COLOR.g, SUN_COLOR.b ) ).mul( uSunLight.mul( 0.6 ) );
+	// mip-aware alpha: averaging thin needles / petals into the smaller mips
+	// drops their alpha below the cutoff, so distant foliage thins out to bare
+	// sticks. Boost alpha with the sampled mip level to keep the coverage.
+	const size = atlas.image?.width ?? 512;
+	const st = uv().mul( size ), dx = dFdx( st ), dy = dFdy( st );
+	const lod = log2( max( dx.dot( dx ), dy.dot( dy ) ).max( 1e-6 ) ).mul( 0.5 );
+	mat.opacityNode = float( 1 ).add( max( lod, float( 0 ) ).mul( 0.28 ) );
 	sway( mat, 1 );
 	return mat;
 
@@ -796,6 +836,51 @@ export function leatherMaterial( { color = 0xffffff } = {} ) {
 	mat.normalMap = L.normal;
 	mat.normalScale = new THREE.Vector2( 0.35, 0.35 );
 	mat.roughnessMap = L.rough;
+	return mat;
+
+}
+
+// Jacket fabric: a 2/2 twill weave (diagonal wale) over slubby yarn noise,
+// for the driver's sleeves. Tiles along the sleeve UVs (u around, v along).
+export function fabricTextures() {
+
+	return once( 'fabric', () => {
+
+		const W = 256, P = 8; // 32 threads per tile
+		const slub = fbmField( W, 53, 32, 3 );
+		const h = new Float32Array( W * W );
+		for ( let y = 0; y < W; y ++ ) for ( let x = 0; x < W; x ++ ) {
+
+			const tx = Math.floor( x / P ), ty = Math.floor( y / P );
+			const fx = ( x % P ) / P, fy = ( y % P ) / P;
+			// twill: the warp floats over two wefts, shifted by one each row
+			const warpUp = ( ( tx + ty ) & 3 ) < 2;
+			const across = warpUp ? Math.sin( fx * Math.PI ) : Math.sin( fy * Math.PI );
+			h[ y * W + x ] = across * 0.75 + ( warpUp ? 0.25 : 0 ) + ( slub[ y * W + x ] - 0.5 ) * 0.5;
+
+		}
+
+		return { normal: normalFromHeight( h, W, 1.6 ), rough: toTexture( W, W, ( x, y ) => {
+
+			const v = 0.72 + ( h[ y * W + x ] - 0.5 ) * 0.18;
+			return [ v, v, v ];
+
+		}, { srgb: false } ) };
+
+	} );
+
+}
+
+export function fabricMaterial() {
+
+	const F = fabricTextures();
+	const mat = new THREE.MeshPhysicalNodeMaterial( {
+		vertexColors: true, roughness: 1, metalness: 0, sheen: 0.35, sheenRoughness: 0.5,
+		sheenColor: new THREE.Color().setRGB( 0.14, 0.15, 0.18 )
+	} );
+	mat.normalMap = F.normal;
+	mat.normalScale = new THREE.Vector2( 0.45, 0.45 );
+	mat.roughnessMap = F.rough;
 	return mat;
 
 }
@@ -901,6 +986,7 @@ export function buildPhotoPipeline( renderer, scene, camera, { uBloom } ) {
 	// space reflections (off by default: they produced black holes on glossy
 	// paint; the sky light already gives clean reflections)
 	const dbg = new URLSearchParams( location.search );
+	const pipeOut = {};
 	let out = color;
 	if ( dbg.has( 'ssr' ) ) {
 
@@ -933,12 +1019,14 @@ export function buildPhotoPipeline( renderer, scene, camera, { uBloom } ) {
 		// only genuinely hot pixels (lamps, sun glints) bloom
 		const b = bloom( out, 0.35, 0.5, 2.2 );
 		b.strength = uBloom;
+		pipeOut.bloom = b;
 		out = out.add( b );
 
 	}
 
 	const aa = dbg.has( 'notaa' ) ? out : traa( out, depth, vel, camera );
 	const pipe = new THREE.RenderPipeline( renderer, aa );
+	pipe.userData = { bloom: pipeOut.bloom };
 	pipe.outputColorTransform = true;
 	return pipe;
 

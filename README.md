@@ -34,6 +34,61 @@ field (for example `?q.mirrors=0&q.petals=500`). For VR rendering
 experiments on the headset: `?xrlayers` (WebXR Layers projection layer) and
 `?xrmultiview` (projection layer + OVR_multiview2 single-pass stereo).
 
+## Graphics styles
+
+Settings › Graphics › **Graphics style** (reloads):
+
+- **Photoreal** (the default on the High preset). It uses colour-managed,
+  physically based lighting with AgX tone mapping, plus:
+  - a physical golden-hour sky that also lights the scene and fills
+    reflections (image-based lighting)
+  - a low sun with four shadow cascades and aerial-perspective haze
+  - ambient occlusion, bloom and temporal anti-aliasing (screen-space
+    reflections opt-in with `?ssr`)
+  - procedural PBR textures for asphalt, ground, rock, bark and leather
+  - real sakura trees (forked trunks and limbs, crowns of blossom-cluster
+    cards that glow against the low sun) and sugi cedars with drooping
+    needle sprays
+  - rocks, gravel, grass tufts and fallen petals along the verges, and lit,
+    tumbling petals in the air
+- **Anime**: the cel-shaded look with ink outlines.
+
+In both styles:
+
+- **Cars** are one seamless shell from a signed-distance model: a rounded
+  nose and tail, tumblehome, a crowned roof, flared arches, and painted-on
+  windows with rubber seals. Plates, lamps, mirrors and trims are
+  ray-marched onto the curved surface.
+- **Cockpit:** the dashboard, door cards, bucket seats and pillars are each
+  one moulded piece.
+- **Driver:** wears anatomical racing gloves with jacket sleeves.
+
+## Courses, modes and weather
+
+- **Sakura Pass:** the original downhill.
+- **Kurogane Cedar Forest:** a tight, technical descent through sugi cedars,
+  with a hairpin ladder.
+- **Ridgeline Cruise:** 7.4 km of flowing ridge road.
+
+Courses are generated from a seed by `src/world/maps.js`, which keeps the
+net heading inside a cone so the road never folds over itself. Pick the
+course in the garage; switching reloads the mountain.
+
+Modes: Downhill Touge (vs the rival), Time Attack, and **Endless Cruise**.
+Cruise is solo with no timer pressure; at the finish line the road carries
+on from the top, lap after lap.
+
+Weather is picked in the garage or Settings:
+
+| Weather | Effects |
+|---|---|
+| Clear | Golden hour. |
+| Windy | Gusts bend the trees, a storm of petals. |
+| Rain | Wind-blown rain streaks, wet darker surfaces, puddles on the asphalt, overcast sky light, thicker haze, less grip for you and the AI, rain on the roof. |
+| Storm | All of the rain effects, heavier, plus lightning and thunder. |
+| Mountain fog | Dense haze, damp road, still air. |
+| Random | A different one each run. |
+
 ## Game loop
 
 1. **Title.** An attract demo runs behind the menu: the AE86 and FD3S drift

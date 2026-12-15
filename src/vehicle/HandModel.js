@@ -241,3 +241,75 @@ export function rimGripMatrix( angle, radius ) {
 	return { matrix: m, mirror, wrist };
 
 }
+
+// Jacket sleeve for a forearm (or upper arm), built along +Y from 0 (wrist /
+// elbow) to 1 (elbow / shoulder); the caller scales Y to the real length, so
+// radii stay true. Anatomical profile (slim wrist, forearm swelling toward the
+// elbow), oval cross-section, fabric folds that bunch at the elbow crease, a
+// ribbed knit cuff at the wrist end. Vertex colours: jacket + darker cuff.
+const _sleeveCache = new Map();
+export function sleeveGeometry( { upper = false } = {} ) {
+
+	const key = upper ? 'upper' : 'fore';
+	if ( _sleeveCache.has( key ) ) return _sleeveCache.get( key );
+	const RINGS = 44, SEG = 28;
+	const pos = [], col = [], uv = [], idx = [];
+	const JACKET = new THREE.Color().setRGB( 0.09, 0.1, 0.12 ), KNIT = new THREE.Color().setRGB( 0.035, 0.035, 0.04 );
+	const profile = ( t ) => {
+
+		if ( upper ) return 0.047 + Math.sin( t * Math.PI ) * 0.008 + t * 0.006; // biceps, then the shoulder
+		// knit cuff (0..0.09), slim wrist, belly of the forearm, elbow
+		if ( t < 0.09 ) return 0.036 + Math.sin( t / 0.09 * Math.PI ) * 0.002;
+		const u = ( t - 0.09 ) / 0.91;
+		return 0.037 + Math.pow( u, 0.8 ) * 0.014 + Math.sin( u * Math.PI ) * 0.004;
+
+	};
+
+	for ( let i = 0; i <= RINGS; i ++ ) {
+
+		const t = i / RINGS;
+		const r0 = profile( t );
+		const cuff = ! upper && t < 0.09;
+		for ( let j = 0; j <= SEG; j ++ ) {
+
+			const th = ( j / SEG ) * Math.PI * 2;
+			let r = r0 * ( 1 + 0.12 * Math.cos( 2 * th ) ); // oval: wider than deep
+			if ( cuff ) r += 0.0012 * Math.sin( th * 36 ); // knit ribs
+			else {
+
+				// folds: long soft ripples, bunching into rings near the elbow
+				const bunch = upper ? Math.max( 0, 1 - t * 4 ) : Math.pow( Math.max( 0, ( t - 0.6 ) / 0.4 ), 1.5 );
+				r += 0.0032 * Math.sin( th * 3 + t * 17 ) + 0.0022 * Math.sin( th * 5 - t * 29 + 1.3 );
+				// diagonal drape creases where the sleeve twists with the wrist
+				r -= 0.0026 * Math.pow( Math.max( 0, Math.sin( th * 2 + t * 11 ) ), 6 );
+				r += bunch * 0.006 * Math.max( 0, Math.sin( t * 70 + Math.sin( th * 2 ) * 1.5 ) );
+
+			}
+
+			pos.push( Math.cos( th ) * r, t, Math.sin( th ) * r );
+			const c = cuff ? KNIT : JACKET;
+			col.push( c.r, c.g, c.b );
+			uv.push( j / SEG * 8, t * ( upper ? 8 : 10 ) );
+
+		}
+
+	}
+
+	for ( let i = 0; i < RINGS; i ++ ) for ( let j = 0; j < SEG; j ++ ) {
+
+		const a = i * ( SEG + 1 ) + j, b = a + SEG + 1;
+		idx.push( a, b, a + 1, b, b + 1, a + 1 );
+
+	}
+
+	const g = new THREE.BufferGeometry();
+	g.setAttribute( 'position', new THREE.Float32BufferAttribute( pos, 3 ) );
+	g.setAttribute( 'color', new THREE.Float32BufferAttribute( col, 3 ) );
+	g.setAttribute( 'uv', new THREE.Float32BufferAttribute( uv, 2 ) );
+	g.setIndex( idx );
+	// unit-length normals: the normal matrix corrects them for the Y stretch
+	g.computeVertexNormals();
+	_sleeveCache.set( key, g );
+	return g;
+
+}

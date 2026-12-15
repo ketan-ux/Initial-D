@@ -35,6 +35,34 @@ export class Ambience {
 		const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 5200; bp.Q.value = 0.7;
 		const rg = ctx.createGain(); rg.gain.value = 0.02;
 		r.connect( bp ).connect( rg ).connect( this.out );
+		if ( this.weather ) this.setWeather( this.weather );
+
+	}
+
+	// Weather: wind bed follows the gusts; a rain hiss (and its pattering on
+	// the roof) fades in with the rain amount.
+	setWeather( w ) {
+
+		this.weather = w;
+		if ( ! this.started ) return;
+		const a = this.audio, ctx = a.ctx;
+		this.windGain.gain.setTargetAtTime( 0.35 * ( 0.55 + w.wind * 0.45 ), a.time, 1.2 );
+		if ( ! this.rainGain && w.rain > 0 ) {
+
+			const n = a.loopSource( a.noise, 1 );
+			const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+			const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7000;
+			this.rainGain = ctx.createGain(); this.rainGain.gain.value = 0;
+			n.connect( hp ).connect( lp ).connect( this.rainGain ).connect( this.out );
+			const roof = a.loopSource( a.pink, 1 );
+			const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 450; bp.Q.value = 0.8;
+			this.roofGain = ctx.createGain(); this.roofGain.gain.value = 0;
+			roof.connect( bp ).connect( this.roofGain ).connect( this.out );
+
+		}
+
+		this.rainGain?.gain.setTargetAtTime( w.rain * 0.32, a.time, 1.5 );
+		this.roofGain?.gain.setTargetAtTime( w.rain * 0.22, a.time, 1.5 );
 
 	}
 

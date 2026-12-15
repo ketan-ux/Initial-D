@@ -12,6 +12,8 @@ import { STYLE } from '../render/style.js';
 import * as PR from '../render/photoreal.js';
 import { ATLAS } from '../render/textures.js';
 import { buildScatter } from './Scatter.js';
+import { MAPS } from './maps.js';
+import { settings } from '../core/settings.js';
 
 // Owns the static environment: the pass, terrain, foliage, sky, moonlight.
 export class World {
@@ -30,7 +32,11 @@ export class World {
 
 		const q = this.quality;
 		onProgress( 0.02, 'Surveying the pass' );
-		this.track = new Track();
+		// course: chosen in the garage, applied on load
+		const mapId = new URLSearchParams( location.search ).get( 'map' ) || settings.map;
+		this.mapId = MAPS[ mapId ] ? mapId : 'sakura';
+		this.map = MAPS[ this.mapId ];
+		this.track = new Track( this.map.layout() );
 		this.lots = defineLots( this.track );
 		this.field = new TerrainField( this.track );
 		await tick();
@@ -56,7 +62,7 @@ export class World {
 		await tick();
 
 		onProgress( 0.15, 'Growing cherry blossoms' );
-		this.terrain = new Terrain( this.track, this.field, this.terrainMaterial, q, ( p ) => onProgress( 0.15 + p * 0.6, 'Growing cherry blossoms' ) );
+		this.terrain = new Terrain( this.track, this.field, this.terrainMaterial, { ...q, theme: this.map.theme }, ( p ) => onProgress( 0.15 + p * 0.6, 'Growing cherry blossoms' ) );
 		this.root.add( await this.terrain.build() );
 
 		onProgress( 0.78, 'Lighting the lanterns' );

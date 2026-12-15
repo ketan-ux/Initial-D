@@ -1,3 +1,5 @@
+import { WEATHERS, WEATHER_IDS } from '../world/Weather.js';
+import { MAPS, MAP_IDS } from '../world/maps.js';
 import { settings, setSetting, resetSettings, progress } from '../core/settings.js';
 import { PRESETS } from '../core/quality.js';
 import { CARS, CAR_IDS } from '../vehicle/carSpecs.js';
@@ -209,6 +211,7 @@ export class Menus {
 				<button class="sel" data-act="battle">Downhill Touge</button>
 				<button data-act="showroom">Garage Showroom <small>(3D)</small></button>
 				<button data-act="timeattack">Time Attack</button>
+				<button data-act="cruise">Endless Cruise <small>(solo)</small></button>
 				<button data-act="vr">WebXR / VR Mode <small>(Quest 3)</small></button>
 				<button data-act="settings">Settings</button>
 			</nav>
@@ -286,6 +289,10 @@ export class Menus {
 				<div class="toggle-line"><span class="hl-lbl">Pop-up headlights:</span>
 					<button class="switch popups" aria-pressed="false" aria-label="Pop-up headlights"><span class="on-l">On</span><span class="off-l on">Off</span></button>
 				</div>
+				<h2 class="h-display g-sec">Course</h2>
+				<div class="g-course g-liveries" role="radiogroup" aria-label="Course"></div>
+				<h2 class="h-display g-sec">Weather</h2>
+				<div class="g-weather g-liveries" role="radiogroup" aria-label="Weather"></div>
 				<h2 class="h-display g-sec">Car Specs</h2>
 				<div class="specs"></div>
 				<div class="g-best"></div>
@@ -383,11 +390,45 @@ export class Menus {
 			lv.appendChild( b );
 
 		} );
+		const cr = el.querySelector( '.g-course' );
+		cr.innerHTML = '';
+		for ( const k of MAP_IDS ) {
+
+			const b = h( `<button role="radio" aria-checked="${settings.map === k}" title="${MAPS[ k ].blurb}">${MAPS[ k ].name}</button>` );
+			b.addEventListener( 'click', () => {
+
+				if ( settings.map === k ) return;
+				// the course is built at load: switching reloads the mountain
+				this.confirm( `Drive ${MAPS[ k ].name}? The course loads fresh.`, () => {
+
+					setSetting( 'map', k ); location.reload();
+
+				} );
+
+			} );
+			cr.appendChild( b );
+
+		}
+
+		const wx = el.querySelector( '.g-weather' );
+		wx.innerHTML = '';
+		for ( const [ k, label ] of [ ...WEATHER_IDS.map( ( w ) => [ w, WEATHERS[ w ].label ] ), [ 'random', 'Random' ] ] ) {
+
+			const b = h( `<button role="radio" aria-checked="${settings.weather === k}">${label}</button>` );
+			b.addEventListener( 'click', () => {
+
+				setSetting( 'weather', k ); this.refreshGarage();
+
+			} );
+			wx.appendChild( b );
+
+		}
+
 		const st = carStats( id );
 		const bars = [ [ '⚡', 'Power', st.powerBar ], [ '⚖', 'Weight', st.weightBar ], [ '🌀', 'Drift', st.driftBar ], [ '◎', 'Grip', st.gripBar ] ];
 		el.querySelector( '.specs' ).innerHTML = bars.map( ( [ i, n, v ] ) => `<span class="ico">${i}</span><span>${n}</span><div class="bar" role="meter" aria-label="${n}" aria-valuenow="${Math.round( v * 100 )}" aria-valuemin="0" aria-valuemax="100"><div style="width:${Math.round( v * 100 )}%"></div></div>` ).join( '' );
 		const best = progress.bestTimes[ id ];
-		const modeName = { battle: 'Downhill battle vs rival', timeattack: 'Time attack', showroom: 'Showroom' }[ this.garageMode || 'battle' ];
+		const modeName = { battle: 'Downhill battle vs rival', timeattack: 'Time attack', cruise: 'Endless cruise', showroom: 'Showroom' }[ this.garageMode || 'battle' ];
 		el.querySelector( '.g-best' ).textContent = `${modeName}${best ? ` · best ${fmtTime( best )}` : ''} · ${st.power} hp · ${st.mass} kg`;
 		el.querySelector( '.confirm-lbl' ).textContent = this.garageMode === 'showroom' ? 'Race this car' : 'Confirm vehicle';
 		this.refreshWear();
@@ -628,6 +669,7 @@ export class Menus {
 			],
 			drive: [
 				[ 'select', 'transmission', 'Transmission', [ [ 'auto', 'Automatic' ], [ 'manual', 'Manual (E/Q, paddles)' ] ] ],
+				[ 'select', 'weather', 'Weather', [ ...WEATHER_IDS.map( ( w ) => [ w, WEATHERS[ w ].label ] ), [ 'random', 'Random' ] ] ],
 				[ 'select', 'touchSteer', 'Touch steering', [ [ 'gyro', 'Gyro: tilt the phone' ], [ 'drag', 'Drag pad' ] ] ],
 				[ 'range', 'gyroSensitivity', 'Gyro sensitivity', [ 0.5, 2, 0.05 ] ],
 				[ 'range', 'steeringAssist', 'Countersteer assist', [ 0, 1, 0.05 ] ],

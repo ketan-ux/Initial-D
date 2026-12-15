@@ -4,7 +4,7 @@ import {
 	positionLocal, texture, uv, mix, transformNormalToView, normalWorld
 } from 'three/tsl';
 import { STYLE } from '../render/style.js';
-import { petalSprite, SUN_DIR, SUN_COLOR } from '../render/photoreal.js';
+import { petalSprite, SUN_DIR, SUN_COLOR, uSunLight } from '../render/photoreal.js';
 import { uTime } from '../render/toon.js';
 import { createPetalTexture } from '../render/textures.js';
 
@@ -100,7 +100,7 @@ export class Petals {
 			const nr = vec3( nz.x, nz.y.mul( cb ).sub( nz.z.mul( sb ) ), nz.y.mul( sb ).add( nz.z.mul( cb ) ) );
 			mat.normalNode = transformNormalToView( nr );
 			const back = normalWorld.dot( vec3( SUN_DIR.x, SUN_DIR.y, SUN_DIR.z ) ).abs().oneMinus();
-			mat.emissiveNode = col.rgb.mul( back.mul( 0.35 ) ).mul( vec3( SUN_COLOR.r, SUN_COLOR.g, SUN_COLOR.b ) );
+			mat.emissiveNode = col.rgb.mul( back.mul( uSunLight.mul( 0.35 ) ) ).mul( vec3( SUN_COLOR.r, SUN_COLOR.g, SUN_COLOR.b ) );
 
 		} else {
 

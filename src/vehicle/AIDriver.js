@@ -61,7 +61,7 @@ export class AIDriver {
 		}
 
 		const skillF = lerp( 0.8, 0.99, this.skill );
-		vT = vT * skillF * band;
+		vT = vT * skillF * band * Math.sqrt( this.p.surfaceGrip ?? 1 ); // corner speed ∝ √μ: the AI respects the wet
 		if ( this.mistake > 0 ) {
 
 			vT *= 0.93;

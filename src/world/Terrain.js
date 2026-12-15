@@ -68,6 +68,15 @@ export class Terrain {
 
 			for ( let cx = 0; cx < this.nx; cx ++ ) {
 
+				// long courses: chunks far from any road are left to the backdrop
+				const x0 = this.minX + cx * this.chunkSize, z0 = this.minZ + cz * this.chunkSize, half = this.chunkSize / 2;
+				if ( this.track.nearestIndex( x0 + half, z0 + half, 650 ) < 0 ) {
+
+					done ++;
+					continue;
+
+				}
+
 				this.group.add( this._buildChunk( cx, cz ) );
 				done ++;
 				this.onProgress?.( done / total );
@@ -189,7 +198,8 @@ export class Terrain {
 		const W = this.track.wallOffset;
 		const rng = this.rng;
 		const trees = [];
-		const candidates = Math.round( 2600 * q.treeDensity );
+		const th = q.theme ?? { sakura: 1, cedar: 1, density: 1 };
+		const candidates = Math.round( 2600 * q.treeDensity * ( th.density ?? 1 ) );
 		for ( let k = 0; k < candidates; k ++ ) {
 
 			const x = x0 + rng() * size, z = z0 + rng() * size;
@@ -210,8 +220,9 @@ export class Terrain {
 				}
 
 			}
-			const pSak = 0.75 * smoothstep( W + 2, W + 5, d ) * ( 1 - smoothstep( W + 22, W + 48, d ) );
-			const pCed = 0.3 * smoothstep( W + 14, W + 40, d ) * ( 1 - smoothstep( 600, 900, d ) );
+			const pSak = 0.75 * th.sakura * smoothstep( W + 2, W + 5, d ) * ( 1 - smoothstep( W + 22, W + 48, d ) );
+			let pCed = 0.3 * th.cedar * smoothstep( W + 14, W + 40, d ) * ( 1 - smoothstep( 600, 900, d ) );
+			if ( th.cedarNear ) pCed += 0.45 * smoothstep( W + 3, W + 9, d ) * ( 1 - smoothstep( 600, 900, d ) ); // forest right up to the road
 			const r = rng();
 			let type = null;
 			if ( r < pSak ) type = 'sakura';

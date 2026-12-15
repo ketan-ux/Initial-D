@@ -126,6 +126,9 @@ function sakura( seed, hi ) {
 
 function cedar( seed, hi ) {
 
+	// Sugi: a straight reddish trunk, bare below, then a dense narrow cone of
+	// drooping spray tiers all the way up, the leader hidden in an upturned
+	// tuft of sprays at the very top.
 	const r = mulberry32( seed );
 	const bark = new GeoBuilder( { color: true, sway: true } );
 	const cards = new GeoBuilder( { color: true, sway: true } );
@@ -134,44 +137,73 @@ function cedar( seed, hi ) {
 	bark.setColor( new THREE.Color().setRGB( 0.85, 0.62, 0.5 ) ); // reddish sugi bark
 	const lx = ( r() - 0.5 ) * 0.3, lz = ( r() - 0.5 ) * 0.3;
 	tube( bark, [ new THREE.Vector3( 0, - 0.4, 0 ), new THREE.Vector3( lx * 0.3, H * 0.3, lz * 0.3 ), new THREE.Vector3( lx * 0.7, H * 0.7, lz * 0.7 ), new THREE.Vector3( lx, H, lz ) ], [ 0.42, 0.3, 0.17, 0.04 ], hi ? 8 : 5, swayAt );
-	const step = hi ? 0.95 : 1.9;
+	const crownBase = H * ( 0.3 + r() * 0.08 );
+	const step = hi ? 0.62 : 1.25;
 	const a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
-	for ( let y = 3; y < H + 0.4; y += step ) {
+	const spray = ( base, tip, w, nn, swayW, crossed ) => {
 
-		const t = Math.min( 1, ( y - 3 ) / ( H - 3 ) );
-		const R = 3.1 * Math.pow( 1 - t, 0.85 ) + 0.4;
-		const n = hi ? 6 : 4;
+		const dir = tip.clone().sub( base ).normalize();
+		const side = new THREE.Vector3().crossVectors( dir, _up );
+		if ( side.lengthSq() < 1e-4 ) side.set( 1, 0, 0 );
+		side.normalize();
+		a.copy( base ).addScaledVector( side, - w * 0.18 ); b2.copy( base ).addScaledVector( side, w * 0.18 );
+		c.copy( tip ).addScaledVector( side, w * 0.5 ); d.copy( tip ).addScaledVector( side, - w * 0.5 );
+		card( cards, a, b2, c, d, [ 0, 0, 1, 1 ], nn, swayW );
+		if ( crossed ) {
+
+			const vside = new THREE.Vector3().crossVectors( side, dir ).normalize();
+			a.copy( base ).addScaledVector( vside, - w * 0.12 ); b2.copy( base ).addScaledVector( vside, w * 0.12 );
+			c.copy( tip ).addScaledVector( vside, w * 0.32 ); d.copy( tip ).addScaledVector( vside, - w * 0.32 );
+			card( cards, a, b2, c, d, [ 0, 0, 1, 1 ], nn, swayW );
+
+		}
+
+	};
+
+	for ( let y = crownBase; y < H - 0.6; y += step * ( 0.85 + r() * 0.3 ) ) {
+
+		const t = ( y - crownBase ) / ( H - crownBase );
+		// narrow cone, slightly bellied low down
+		const R = 2.7 * Math.pow( 1 - t, 0.9 ) * ( 1 + 0.15 * Math.sin( t * Math.PI ) ) + 0.45;
+		const n = hi ? 7 : 5;
 		const trunk = new THREE.Vector3( lx * y / H, y, lz * y / H );
 		for ( let k = 0; k < n; k ++ ) {
 
-			const az = ( k / n ) * Math.PI * 2 + y * 1.7 + r() * 0.5;
+			const az = ( k / n ) * Math.PI * 2 + y * 2.3 + r() * 0.6;
 			const out = new THREE.Vector3( Math.cos( az ), 0, Math.sin( az ) );
 			const len = R * ( 0.8 + r() * 0.4 );
-			const droop = len * ( 0.25 + r() * 0.2 );
-			const base = trunk.clone().addScaledVector( out, 0.1 );
+			const droop = len * ( 0.3 + r() * 0.25 ) * ( 1 - t * 0.5 );
+			const base = trunk.clone().addScaledVector( out, 0.08 ).add( new THREE.Vector3( 0, 0.25, 0 ) );
 			const tip = base.clone().addScaledVector( out, len ).add( new THREE.Vector3( 0, - droop, 0 ) );
-			const side = new THREE.Vector3().crossVectors( out, _up ).normalize();
-			const w = 0.7 + len * 0.45;
-			a.copy( base ).addScaledVector( side, - w * 0.2 ); b2.copy( base ).addScaledVector( side, w * 0.2 );
-			c.copy( tip ).addScaledVector( side, w * 0.5 ); d.copy( tip ).addScaledVector( side, - w * 0.5 );
-			const nn = out.clone().multiplyScalar( 0.6 ).add( new THREE.Vector3( 0, 0.55, 0 ) ).normalize();
-			const tone = 0.8 + r() * 0.3;
-			cards.setColor( new THREE.Color().setRGB( tone * 0.95, tone, tone * 0.95 ) );
-			card( cards, a, b2, c, d, [ 0, 0, 1, 1 ], nn, 0.3 + t * 0.5 );
-			if ( hi ) {
-
-				// crossed vertical card for volume
-				const vside = new THREE.Vector3().crossVectors( side, tip.clone().sub( base ).normalize() ).normalize();
-				a.copy( base ).addScaledVector( vside, - w * 0.12 ); b2.copy( base ).addScaledVector( vside, w * 0.12 );
-				c.copy( tip ).addScaledVector( vside, w * 0.3 ); d.copy( tip ).addScaledVector( vside, - w * 0.3 );
-				card( cards, a, b2, c, d, [ 0, 0, 1, 1 ], nn, 0.3 + t * 0.5 );
-
-			}
+			const w = 0.9 + len * 0.55;
+			const nn = out.clone().multiplyScalar( 0.6 ).add( new THREE.Vector3( 0, 0.5, 0 ) ).normalize();
+			// lower, inner tiers are shaded by the crown above them
+			const tone = ( 0.72 + r() * 0.25 ) * ( 0.8 + t * 0.25 );
+			cards.setColor( new THREE.Color().setRGB( tone * 0.92, tone, tone * 0.95 ) );
+			spray( base, tip, w, nn, 0.3 + t * 0.5, hi );
 
 		}
 
 	}
 
+	// leader tuft: short sprays curving up around the top of the trunk
+	const top = new THREE.Vector3( lx, H, lz );
+	const nTop = hi ? 9 : 5;
+	for ( let k = 0; k < nTop; k ++ ) {
+
+		const az = ( k / nTop ) * Math.PI * 2 + r() * 0.5;
+		const out = new THREE.Vector3( Math.cos( az ), 0, Math.sin( az ) );
+		const y = H - 1.6 + ( k / nTop ) * 1.3;
+		const base = new THREE.Vector3( lx * y / H, y, lz * y / H );
+		const tip = base.clone().addScaledVector( out, 0.5 + r() * 0.35 ).add( new THREE.Vector3( 0, 1.2 + r() * 0.6, 0 ) );
+		const nn = out.clone().multiplyScalar( 0.5 ).add( new THREE.Vector3( 0, 0.7, 0 ) ).normalize();
+		const tone = 0.95 + r() * 0.15;
+		cards.setColor( new THREE.Color().setRGB( tone * 0.92, tone, tone * 0.95 ) );
+		spray( base, tip, 1.0, nn, 0.8, true );
+
+	}
+
+	spray( top.clone().add( new THREE.Vector3( 0, - 0.9, 0 ) ), top.clone().add( new THREE.Vector3( 0, 1.1, 0 ) ), 0.9, _up, 0.9, true );
 	return { bark: bark.build(), cards: cards.build() };
 
 }

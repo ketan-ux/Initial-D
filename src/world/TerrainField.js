@@ -15,6 +15,18 @@ export class TerrainField {
 		// coarse road samples for the Shepard interpolation
 		this.coarse = [];
 		for ( let i = 0; i < track.count; i += 6 ) this.coarse.push( [ track.px[ i ], track.pz[ i ], track.py[ i ] ] );
+		// bucket the coarse samples so long courses stay fast (weights fall
+		// off as 1/d^4: points beyond ~1 km contribute nothing visible)
+		this.cg = 250;
+		this.cgrid = new Map();
+		for ( const c of this.coarse ) {
+
+			const k = Math.floor( c[ 0 ] / this.cg ) + ',' + Math.floor( c[ 1 ] / this.cg );
+			if ( ! this.cgrid.has( k ) ) this.cgrid.set( k, [] );
+			this.cgrid.get( k ).push( c );
+
+		}
+
 		this.cutSlope = 1.5;
 		this.fillSlope = 0.75;
 		this.cache = new Map();
@@ -26,9 +38,25 @@ export class TerrainField {
 	natural( x, z ) {
 
 		let ws = 0, hs = 0, dmin = Infinity;
-		for ( let k = 0; k < this.coarse.length; k ++ ) {
+		let pts = this.coarse;
+		if ( this.coarse.length > 400 ) {
 
-			const c = this.coarse[ k ];
+			pts = [];
+			const cx = Math.floor( x / this.cg ), cz = Math.floor( z / this.cg );
+			for ( let dz = - 4; dz <= 4; dz ++ ) for ( let dx = - 4; dx <= 4; dx ++ ) {
+
+				const b = this.cgrid.get( ( cx + dx ) + ',' + ( cz + dz ) );
+				if ( b ) for ( const c of b ) pts.push( c );
+
+			}
+
+			if ( ! pts.length ) pts = this.coarse;
+
+		}
+
+		for ( let k = 0; k < pts.length; k ++ ) {
+
+			const c = pts[ k ];
 			const dx = c[ 0 ] - x, dz = c[ 1 ] - z;
 			const r2 = dx * dx + dz * dz;
 			if ( r2 < dmin ) dmin = r2;

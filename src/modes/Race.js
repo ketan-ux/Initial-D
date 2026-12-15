@@ -21,7 +21,8 @@ export class Race {
 		this.track = world.track;
 		this.scene = scene;
 		this.quality = quality;
-		this.mode = opts.mode; // 'battle' | 'timeattack'
+		this.mode = opts.mode; // 'battle' | 'timeattack' | 'cruise' (endless, solo)
+		this.lap = 1;
 		this.radio = opts.radio;
 		this.phase = 'staging';
 		this.phaseTime = 0;
@@ -497,6 +498,16 @@ export class Race {
 		// stuck / wrong-way prompt
 		const fwdDot = Math.sin( pp.heading ) * pp.proj.fx + Math.cos( pp.heading ) * pp.proj.fz;
 		this.respawnPrompt = ( spd < 1.5 && this.phaseTime > 5 ) || fwdDot < - 0.3 ? this.respawnPrompt + dt : 0;
+
+		// endless cruise: at the finish line the road carries on from the top
+		if ( this.mode === 'cruise' && pp.s >= t.finishS ) {
+
+			this.player.reset( t.startS + 20, pp.lateral, pp.speed );
+			this.lap ++;
+			this.onLap?.( this.lap );
+			return;
+
+		}
 
 		// finish
 		if ( pp.s >= t.finishS ) {

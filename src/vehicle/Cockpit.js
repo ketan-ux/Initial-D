@@ -4,8 +4,8 @@ import { GeoBuilder } from '../render/GeoBuilder.js';
 import { toonMaterial, emissiveMaterial, addOutline } from '../render/toon.js';
 import { clamp, damp, KMH, MPH } from '../core/math.js';
 import { STYLE } from '../render/style.js';
-import { leatherMaterial } from '../render/photoreal.js';
-import { gloveGeometry, rimGripMatrix } from './HandModel.js';
+import { leatherMaterial, fabricMaterial } from '../render/photoreal.js';
+import { gloveGeometry, rimGripMatrix, sleeveGeometry } from './HandModel.js';
 import { buildCockpitShell } from './CockpitShell.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mouldedTrimMaterial } from '../render/photoreal.js';
@@ -410,17 +410,28 @@ export class Cockpit {
 		// forearms (grey jacket sleeves) from each wrist back to an elbow by the
 		// driver's sides; re-aimed every frame as the wheel turns
 		const e = this.eyePos;
-		const arm = new THREE.CylinderGeometry( 0.03, 0.04, 1, 10, 1, true ).translate( 0, 0.5, 0 );
+		// jacket sleeves: anatomical forearm (aimed wrist -> elbow every frame)
+		// and upper arm (elbow -> shoulder), folds bunched at the elbow
+		const fore = sleeveGeometry(), upperGeo = sleeveGeometry( { upper: true } );
 		const armMat = STYLE.photoreal
-			? new THREE.MeshPhysicalNodeMaterial( { color: 0x2a2c33, roughness: 0.85, sheen: 0.6, sheenRoughness: 0.7, sheenColor: new THREE.Color( 0.5, 0.5, 0.55 ) } )
-			: toonMaterial( { color: 0x6a6878, rim: 0.3, emissive: 0x0a090e } );
+			? fabricMaterial()
+			: toonMaterial( { vertexColors: true, rim: 0.3, emissive: 0x0a090e } );
+		this.upperArms = [];
 		// each sleeve runs back to the elbow on its own side of the body
 		this.arms = this.handAngles.map( ( ang ) => {
 
 			const s = Math.cos( ang ) > 0 ? 1 : - 1;
-			const a = new THREE.Mesh( arm, armMat );
-			a.userData.elbow = new THREE.Vector3( e.x + s * 0.3, e.y - 0.5, e.z + 0.06 );
-			this.group.add( a );
+			const a = new THREE.Mesh( fore, armMat );
+			a.castShadow = STYLE.photoreal;
+			const elbow = a.userData.elbow = new THREE.Vector3( e.x + s * 0.3, e.y - 0.5, e.z + 0.06 );
+			const shoulder = new THREE.Vector3( e.x + s * 0.2, e.y - 0.17, e.z - 0.15 );
+			const up = new THREE.Mesh( upperGeo, armMat );
+			const dir = shoulder.clone().sub( elbow );
+			up.position.copy( elbow );
+			up.scale.set( 1, dir.length(), 1 );
+			up.quaternion.setFromUnitVectors( _up, dir.normalize() );
+			this.group.add( a, up );
+			this.upperArms.push( up );
 			return a;
 
 		} );
@@ -683,7 +694,7 @@ export class Cockpit {
 	setVR( on ) {
 
 		this.gloves.visible = ! on;
-		for ( const a of this.arms ) a.visible = ! on;
+		for ( const a of [ ...this.arms, ...this.upperArms ] ) a.visible = ! on;
 
 	}
 

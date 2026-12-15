@@ -12,6 +12,8 @@ const DEFAULTS = {
 	hudMode: 'auto', // auto | windshield | slate | off
 	units: 'kmh', // kmh | mph
 	transmission: 'auto', // auto | manual
+	weather: 'clear', // clear | windy | rain | storm | fog | random
+	map: 'sakura', // sakura | cedar | ridge (applies on reload)
 	touchSteer: 'gyro', // gyro | drag (phones/tablets)
 	gyroSensitivity: 1, // 0.5..2: tilt needed for full turn = 30° / sensitivity
 	steeringAssist: 0.5, // 0..1 countersteer help for keyboard/touch

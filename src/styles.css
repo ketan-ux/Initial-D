@@ -347,3 +347,4 @@ body.touch-race .captions.size-medium, body.touch-race .captions.size-large { fo
 	.title, .garage, .staging, .pause, .settings, .results, .help, .confirm, .replaybar, .hud, .captions { zoom: 1.75; }
 }
 body.touch-race .hud-countdown { margin-top: 24px; }
+.g-weather { flex-wrap: wrap; } .g-weather button { flex: 1 1 28%; }

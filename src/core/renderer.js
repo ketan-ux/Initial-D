@@ -146,6 +146,8 @@ export class RenderSystem {
 		if ( STYLE.photoreal ) {
 
 			this.pipeline = buildPhotoPipeline( this.renderer, this.scene, this.camera, { uBloom: this.uBloom } );
+			const b = this.pipeline.userData?.bloom;
+			if ( b?.threshold && this._bloomThreshold ) b.threshold.value = this._bloomThreshold;
 			return;
 
 		}
@@ -171,6 +173,16 @@ export class RenderSystem {
 
 		this.pipeline = new THREE.RenderPipeline( this.renderer, out );
 		this.pipeline.outputColorTransform = false;
+
+	}
+
+	// Weather: under cloud only genuinely hot pixels (lamps) bloom, softer.
+	setBloomWeather( overcast ) {
+
+		this.uBloom.value = ( STYLE.photoreal ? 0.22 : 0.55 ) * ( 1 - overcast * 0.7 );
+		this._bloomThreshold = 2.2 + overcast * 2.5;
+		const b = this.pipeline?.userData?.bloom;
+		if ( b?.threshold ) b.threshold.value = this._bloomThreshold;
 
 	}
 

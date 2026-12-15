@@ -9,6 +9,7 @@ import { clamp, damp, lerp, wrapAngle } from './math.js';
 import { World } from '../world/World.js';
 import { uTime, LAYER_OUTLINE, setToonLighting } from '../render/toon.js';
 import { MistRing } from '../render/MistRing.js';
+import { Weather, WEATHERS, resolveWeather } from '../world/Weather.js';
 import { Petals, LAYER_NO_MIRROR } from '../fx/Petals.js';
 import { FX } from '../fx/Particles.js';
 import { Cockpit } from '../vehicle/Cockpit.js';
@@ -141,6 +142,7 @@ export class Game {
 		this.rs.setupScene( this.scene, this.camera, this.world.moon );
 
 		this.petals = new Petals( q.petals );
+		this.weather = new Weather( this.scene );
 		this.scene.add( this.petals.mesh );
 		this.fx = new FX( this.scene, q );
 		this.minimap = new MiniMap( this.track );
@@ -230,7 +232,7 @@ export class Game {
 				if ( act === 'vr' ) return this._enterVR();
 				if ( act === 'settings' ) return this.menus.openSettings();
 				await this._start();
-				if ( act === 'battle' || act === 'timeattack' ) setSetting( 'mode', act );
+				if ( act === 'battle' || act === 'timeattack' || act === 'cruise' ) setSetting( 'mode', act );
 				this.toGarage( act );
 
 			},
@@ -597,6 +599,7 @@ export class Game {
 		this.race = new Race( this.world, this.scene, this.quality, {
 			mode: settings.mode, carId, livery: settings.livery[ carId ] ?? 0, radio: this.radio
 		} );
+		this.race.onLap = ( n ) => this.hud.toast( `Lap ${ n } · the road goes on`, 2 );
 		this.cockpit = new Cockpit( this.race.player.model, this.quality );
 		this.cockpit.setVR( this.xrSession.presenting );
 		this.phone = new PhoneGPS( this.cockpit, this.minimap );
@@ -605,6 +608,7 @@ export class Game {
 		this.captions.setVR( this.xrSession.presenting );
 		this.xrControls.setCockpit( this.cockpit, this.race.player.physics );
 		this._applyVRPerf(); // mirrors + headlight shadows of the new cars
+		this._applyWeather( resolveWeather( settings.weather ) );
 		this._startWarm(); // pre-upload the pass while the player sits at the line
 		this.hud.setSpec( this.race.player.spec, this.track );
 		this.carAudio = this.race.cars.map( ( c ) => new CarAudio( audio, c, { isPlayer: c === this.race.player } ) );
@@ -624,6 +628,17 @@ export class Game {
 		} else this.menus.show( 'staging' );
 
 		this.hud.countdown( '' );
+
+	}
+
+	_applyWeather( id ) {
+
+		this.weather.apply( id, {
+			world: this.world, renderer: this.rs.renderer, rs: this.rs, petals: this.petals, cars: this.race?.cars,
+			ambience: this.ambience, presenting: this.xrSession.presenting
+		} );
+		if ( this.xrSession.presenting ) this._applyVRPerf(); // VR fog / petals on top of the weather
+		if ( id !== 'clear' && this.race ) this.hud.toast( `${WEATHERS[ id ].label}${WEATHERS[ id ].grip < 1 ? ' · less grip' : ''}`, 2.5 );
 
 	}
 
@@ -648,6 +663,7 @@ export class Game {
 		this._resetRig();
 		this._hideVRMenu();
 		this.speedLines.clear();
+		this._applyWeather( 'clear' ); // the title demo and next garage visit start dry
 
 	}
 
@@ -733,7 +749,7 @@ export class Game {
 		const on = this.xrSession.presenting, q = this.quality, L = VR_LEVELS[ this.vrLevel ];
 		this.camera.far = on ? L.far : q.drawDistance;
 		this.camera.updateProjectionMatrix();
-		if ( this.scene.fog ) this.scene.fog.density = on ? L.fog : this.world.baseFog;
+		if ( this.scene.fog ) this.scene.fog.density = ( on ? L.fog : this.world.baseFog ) * ( this.weather?.w.fog ?? 1 );
 		this.world.terrain.setLodDistance( on ? L.lod : 300, ! on );
 		this.world.terrain.setTreeDensity( on ? L.near : 1, on ? L.farTrees : 1 );
 		this.mist.mesh.visible = on;
@@ -960,7 +976,7 @@ export class Game {
 		if ( ! this.xrSession.presenting || this.state !== 'garage' ) return;
 		const id = settings.car, c = CARS[ id ];
 		this.vrMenu.set( `${c.make} ${c.model}`, [
-			{ label: '▸ Drive to the summit', detail: settings.mode === 'battle' ? 'Battle vs rival' : 'Time attack', action: () => this.startRace() },
+			{ label: '▸ Drive to the summit', detail: { battle: 'Battle vs rival', timeattack: 'Time attack', cruise: 'Endless cruise' }[ settings.mode ], action: () => this.startRace() },
 			{ label: 'Next car', detail: c.code, action: () => {
 
 				this.garage.nextCar( 1 ); this.menus.refreshGarage(); audio.click(); this._garageVRMenu();
@@ -976,9 +992,10 @@ export class Game {
 				this.garage.toggleHeadlights(); this._popupSound(); this._garageVRMenu();
 
 			} },
-			{ label: 'Mode', detail: settings.mode === 'battle' ? 'Battle' : 'Time attack', action: () => {
+			{ label: 'Mode', detail: { battle: 'Battle', timeattack: 'Time attack', cruise: 'Cruise' }[ settings.mode ], action: () => {
 
-				setSetting( 'mode', settings.mode === 'battle' ? 'timeattack' : 'battle' ); this._garageVRMenu();
+				const modes = [ 'battle', 'timeattack', 'cruise' ];
+				setSetting( 'mode', modes[ ( modes.indexOf( settings.mode ) + 1 ) % modes.length ] ); this._garageVRMenu();
 
 			} },
 			{ label: 'Exit VR', action: () => this.xrSession.exit() }
@@ -1471,6 +1488,7 @@ export class Game {
 		this.camera.getWorldPosition( _v );
 		this.petals.update( _v, race.cars.map( ( c ) => ( { x: c.physics.x, y: c.physics.y, z: c.physics.z, vx: c.physics.vx, vz: c.physics.vz, drift: c.telemetry.drift } ) ) );
 		this.world.update( dt, _v, this.camera.far );
+		this.weather.update( simDt, _v, this.camera, audio, this.world );
 		this.mist.update( _v, this.camera.far );
 		const vigOn = settings.vignette === 'always' || ( settings.vignette === 'auto' && this.xrSession.presenting );
 		this.vignette.update( dt, race.player.physics.yawRate, race.player.physics.slipAngle, settings.vignetteStrength, vigOn && ( this.cameraMode === 'cockpit' || this.xrSession.presenting ) );
