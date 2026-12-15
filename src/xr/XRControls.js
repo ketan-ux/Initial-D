@@ -2,13 +2,15 @@ import * as THREE from 'three/webgpu';
 import { liveCanvasTexture } from '../render/textures.js';
 import { clamp, wrapAngle } from '../core/math.js';
 import { toonMaterial } from '../render/toon.js';
+import { STYLE } from '../render/style.js';
+import { leatherMaterial } from '../render/photoreal.js';
+import { gloveGeometry } from '../vehicle/HandModel.js';
 import { settings } from '../core/settings.js';
 import { bus } from '../core/events.js';
 import { VR_PANEL_ORDER, VR_HAND_ORDER } from '../ui/VRMenu.js';
 import { C, fontsReady, drawCard, drawKey, inkText, fitText } from '../ui/theme.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion();
-const _m4 = new THREE.Matrix4(), _up = new THREE.Vector3( 0, 1, 0 );
 
 // Meta Quest Touch (Plus) cockpit interactions:
 //  - physics-style steering wheel: grab the rim with either grip, one- or
@@ -550,104 +552,28 @@ export class XRControls {
 
 }
 
-// Stylised toon racing glove, modelled in WebXR grip space (right hand;
-// the left is mirrored with scale.x = -1): the fist wraps a rod along Z with
-// the thumb at -Z, the back of the hand faces +X and the wrist sits toward
-// +Y. Fingers are one InstancedMesh of capsule phalanges re-posed each frame,
-// so a hand costs three draw calls.
-const FINGERS = [ // z of the knuckle, phalanx lengths
-	{ z: - 0.029, len: [ 0.036, 0.026, 0.021 ] }, // index (trigger)
-	{ z: - 0.01, len: [ 0.038, 0.028, 0.022 ] },
-	{ z: 0.009, len: [ 0.036, 0.026, 0.021 ] },
-	{ z: 0.027, len: [ 0.03, 0.022, 0.018 ] } // pinky
-];
-const PHALANX_R = 0.0092;
+// scratch vectors for the help-card placement
 const _p = new THREE.Vector3(), _d = new THREE.Vector3(), _s = new THREE.Vector3();
 
 export function makeGlove() {
 
+	// the anatomical racing glove (HandModel.js), re-posed by swapping cached
+	// geometries for the current trigger / grip curl
 	const g = new THREE.Group();
-	const mat = toonMaterial( { color: 0x2a2833, rim: 0.5 } );
-	const accent = toonMaterial( { color: 0xd8354f, rim: 0.3 } );
-	// back of the hand + padded palm heel behind the rod
-	const back = new THREE.SphereGeometry( 1, 14, 10 ).scale( 0.016, 0.045, 0.047 ).translate( 0.03, 0.03, 0 );
-	const heel = new THREE.SphereGeometry( 1, 12, 8 ).scale( 0.024, 0.03, 0.04 ).translate( 0.01, 0.05, 0.004 );
-	const knuckles = new THREE.CapsuleGeometry( 0.012, 0.056, 3, 8 ).rotateX( Math.PI / 2 ).translate( 0.031, - 0.004, - 0.001 );
-	const palm = new THREE.Mesh( mergeGeos( [ back, heel, knuckles ] ), mat );
-	// slim red band at the wrist (the forearm leaves toward +Y, a little +Z)
-	const cuff = new THREE.Mesh( new THREE.CylinderGeometry( 0.024, 0.026, 0.016, 12 ).scale( 0.8, 1, 1.25 ).translate( 0.018, 0.078, 0.006 ), accent );
-	// 4 fingers x 3 phalanges + 2 thumb segments
-	const seg = new THREE.CapsuleGeometry( PHALANX_R, 0.01, 3, 6 ); // along Y
-	const fingers = new THREE.InstancedMesh( seg, mat, FINGERS.length * 3 + 2 );
-	fingers.frustumCulled = false;
-	g.add( palm, cuff, fingers );
-	for ( const m of g.children ) m.renderOrder = VR_HAND_ORDER; // in front of VR panels
-
-	const put = ( k, from, dir, len ) => {
-
-		_p.copy( from ).addScaledVector( dir, len / 2 );
-		_q.setFromUnitVectors( _up, dir );
-		_s.set( 1, len / ( 0.01 + PHALANX_R * 2 ), 1 );
-		fingers.setMatrixAt( k, _m4.compose( _p, _q, _s ) );
-		from.addScaledVector( dir, len );
-
-	};
-
-	// index = 0 open … 1 fully curled; rest = the other three fingers
+	const mat = STYLE.photoreal ? leatherMaterial() : toonMaterial( { vertexColors: true, rim: 0.5 } );
+	const mesh = new THREE.Mesh( gloveGeometry( 0.3, 0.6, 0.6 ), mat );
+	mesh.renderOrder = VR_HAND_ORDER; // in front of VR panels
+	g.add( mesh );
 	g.userData.pose = ( index, rest ) => {
 
-		let k = 0;
-		FINGERS.forEach( ( f, fi ) => {
-
-			const c = fi === 0 ? index : rest;
-			// a chain wrapping a ~3 cm circle: per-joint bend grows with the curl
-			const bend = 0.3 + c * 0.75;
-			let a = - 0.26 - bend / 2; // direction angle: (sin a, -cos a) in XY
-			const from = _w.set( 0.031, - 0.006, f.z );
-			for ( const len of f.len ) {
-
-				put( k ++, from, _d.set( Math.sin( a ), - Math.cos( a ), 0 ), len );
-				a -= bend;
-
-			}
-
-		} );
-		// thumb: from the palm side over the top of the fist, onto the stick
-		const from = _w.set( 0.0, 0.02, - 0.036 );
-		put( k ++, from, _d.set( - 0.55, - 0.35, - 0.76 ).normalize(), 0.03 );
-		put( k ++, from, _d.set( - 0.25, - 0.65, - 0.72 ).normalize(), 0.024 );
-		fingers.instanceMatrix.needsUpdate = true;
+		mesh.geometry = gloveGeometry( index, rest, 0.5 + rest * 0.5 );
 
 	};
 
-	g.userData.pose( 0.3, 0.6 );
 	return g;
 
 }
 
-function mergeGeos( geos ) {
-
-	// tiny non-indexed merge (position/normal/uv) for the static glove parts
-	const parts = geos.map( ( geo ) => ( geo.index ? geo.toNonIndexed() : geo ) );
-	const out = new THREE.BufferGeometry();
-	for ( const name of [ 'position', 'normal', 'uv' ] ) {
-
-		const size = parts[ 0 ].attributes[ name ].itemSize;
-		const arr = new Float32Array( parts.reduce( ( n, p ) => n + p.attributes[ name ].array.length, 0 ) );
-		let o = 0;
-		for ( const p of parts ) {
-
-			arr.set( p.attributes[ name ].array, o ); o += p.attributes[ name ].array.length;
-
-		}
-
-		out.setAttribute( name, new THREE.BufferAttribute( arr, size ) );
-
-	}
-
-	return out;
-
-}
 
 // Small billboard legend that floats above a controller and lists what each
 // physical button does in the current context.
